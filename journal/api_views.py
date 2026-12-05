@@ -1,12 +1,15 @@
 from django.core.paginator import Paginator
 from django.db.models import Exists, OuterRef
+from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import AllowAny
 
 from accounts.permissions import IsGrower
 from journal.forms import JournalFilterForm
 from journal.models import JournalEntry, PlantJournal
-from journal.serializers import JournalListItemSerializer, PlantingSerializer
+from journal.serializers import JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer
 from journal.views import journal_plants
 from gardens.models import Planting
 
@@ -52,3 +55,35 @@ def my_plants_api(request):
     )
     results = PlantingSerializer(plants, many=True).data
     return Response({'count': len(results), 'page': 1, 'num_pages': 1, 'results': results})
+
+
+def check_can_view(request, planting):
+    # Same rule as the website's plant_detail: the owner always, anyone else only if the garden
+    # is public and its owner is still active. Returns whether this user is the owner.
+    garden = planting.garden
+    is_owner = garden.owner_id == request.user.pk
+    if not is_owner and not (garden.is_public and garden.owner.is_active):
+        raise PermissionDenied("You don't have access to this plant.")
+    return is_owner
+
+
+# No login needed to read, like the website's plant page; a token just tells us if you're the owner
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def plant_detail_api(request, planting_id):
+    planting = get_object_or_404(
+        Planting.objects.select_related('garden__owner').annotate(is_public=public_journal()),
+        pk=planting_id,
+    )
+    is_owner = check_can_view(request, planting)
+
+    # A private journal still shows the plant, but its entries only to the owner
+    if is_owner or planting.is_public:
+        entries = planting.journal_entries.prefetch_related('photos')
+    else:
+        entries = []
+
+    serializer = PlantDetailSerializer(
+        planting, context={'request': request, 'is_owner': is_owner, 'entries': entries},
+    )
+    return Response(serializer.data)
