@@ -6,8 +6,9 @@ from rest_framework.response import Response
 from accounts.permissions import IsGrower
 from journal.forms import JournalFilterForm
 from journal.models import JournalEntry, PlantJournal
-from journal.serializers import JournalListItemSerializer
+from journal.serializers import JournalListItemSerializer, PlantingSerializer
 from journal.views import journal_plants
+from gardens.models import Planting
 
 PLANTS_PER_PAGE = 10
 
@@ -38,3 +39,16 @@ def journal_list_api(request):
         'num_pages': page.paginator.num_pages,
         'results': JournalListItemSerializer(page.object_list, many=True, context={'request': request}).data,
     })
+
+@api_view(['GET'])
+@permission_classes([IsGrower])
+def my_plants_api(request):
+    # Every plant the grower owns, for the plant dropdown on the new entry form. Not paged,
+    # because the dropdown needs them all, but in the same shape as the group's other lists
+    plants = (
+        Planting.objects.filter(garden__owner=request.user)
+        .select_related('garden')
+        .annotate(is_public=public_journal())
+    )
+    results = PlantingSerializer(plants, many=True).data
+    return Response({'count': len(results), 'page': 1, 'num_pages': 1, 'results': results})
