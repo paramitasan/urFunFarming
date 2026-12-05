@@ -5,7 +5,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated, IsAuthenticatedOrReadOnly
 
 from accounts.permissions import IsGrower, check_object_permissions
 from accounts.api_views import NOT_AN_OBJECT
@@ -16,11 +16,12 @@ from journal.permissions import IsEntryOwnerOrReadOnly, IsPlantingOwnerOrReadOnl
 from journal.serializers import (
     JournalEntrySerializer, JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer,
 )
-from journal.views import journal_plants, save_new_photos
+from journal.views import delete_photos, journal_plants, save_new_photos
 from gardens.models import Planting
 
 PLANTS_PER_PAGE = 10
 ENTRY_FIELDS = ('planting', 'date', 'time', 'height_cm', 'stage', 'health', 'observation')
+EDIT_FIELDS = ('date', 'time', 'height_cm', 'stage', 'health', 'observation', 'remove_photos')
 PHOTO_LINK_FIELDS = ('photo_1', 'photo_2', 'photo_3', 'photo_4', 'photo_5')
 
 
@@ -127,18 +128,43 @@ def plant_detail_api(request, planting_id):
     return Response(serializer.data)
 
 
-# Reading one entry follows the plant page's rules. Piece 4 adds PUT and DELETE to this view
-@api_view(['GET'])
-@permission_classes([AllowAny])
+@api_view(['GET', 'PUT', 'DELETE'])
+@permission_classes([IsAuthenticatedOrReadOnly, IsEntryOwnerOrReadOnly])
 def entry_detail_api(request, entry_id):
     entry = get_object_or_404(
         JournalEntry.objects.select_related('planting__garden__owner').prefetch_related('photos'),
         pk=entry_id,
     )
-    is_owner = check_can_view(request, entry.planting)
-    # On the plant page a private journal shows no entries, so one entry gives 403 here
-    if not is_owner and not PlantJournal.objects.filter(planting=entry.planting, is_public=True).exists():
-        raise PermissionDenied('This journal is private.')
+    # Reading passes; PUT and DELETE give 403 unless this is your entry
+    check_object_permissions(request, entry)
+
+    if request.method == 'GET':
+        is_owner = check_can_view(request, entry.planting)
+        # On the plant page a private journal shows no entries, so one entry gives 403 here
+        if not is_owner and not PlantJournal.objects.filter(planting=entry.planting, is_public=True).exists():
+            raise PermissionDenied('This journal is private.')
+        return Response(JournalEntrySerializer(entry, context={'request': request}).data)
+
+    if request.method == 'DELETE':
+        # Like the website's delete: the photo files go too, then the entry
+        delete_photos(entry.photos.all())
+        entry.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    # PUT: the whole entry again, checked by the website's edit form
+    data, errors = entry_form_data(request, EDIT_FIELDS)
+    if errors:
+        return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
+    form = JournalEntryForm(request.user, data=data, instance=entry)
+    del form.fields['planting']   # same as edit_entry: the plant can't change
+    if not form.is_valid():
+        return Response({'errors': entry_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+
+    form.save()
+    delete_photos(form.cleaned_data['remove_photos'])
+    save_new_photos(entry, form)
+    # Load the entry again, because the photos loaded at the top are now out of date
+    entry = JournalEntry.objects.prefetch_related('photos').get(pk=entry.pk)
     return Response(JournalEntrySerializer(entry, context={'request': request}).data)
 
 
