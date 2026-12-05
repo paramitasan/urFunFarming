@@ -1,14 +1,16 @@
 from django.core.paginator import Paginator
 from django.db.models import Exists, OuterRef
 from django.shortcuts import get_object_or_404
+from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 
-from accounts.permissions import IsGrower
+from accounts.permissions import IsGrower, check_object_permissions
 from journal.forms import JournalFilterForm
 from journal.models import JournalEntry, PlantJournal
+from journal.permissions import IsEntryOwnerOrReadOnly, IsPlantingOwnerOrReadOnly
 from journal.serializers import (
     JournalEntrySerializer, JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer,
 )
@@ -104,3 +106,24 @@ def entry_detail_api(request, entry_id):
     if not is_owner and not PlantJournal.objects.filter(planting=entry.planting, is_public=True).exists():
         raise PermissionDenied('This journal is private.')
     return Response(JournalEntrySerializer(entry, context={'request': request}).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated, IsPlantingOwnerOrReadOnly])
+def plant_visibility_api(request, planting_id):
+    planting = get_object_or_404(Planting.objects.select_related('garden'), pk=planting_id)
+    # Function views must run the owner check themselves: 403 if this isn't your plant
+    check_object_permissions(request, planting)
+
+    # Only a real true or false, so a typo like "yes" can't quietly make a journal public
+    is_public = request.data.get('is_public') if isinstance(request.data, dict) else None
+    if not isinstance(is_public, bool):
+        return Response({'errors': {'is_public': ['Send true or false.']}}, status=status.HTTP_400_BAD_REQUEST)
+
+    journal, _ = PlantJournal.objects.get_or_create(planting=planting)
+    journal.is_public = is_public
+    journal.save()
+
+    # Same words as the website's toast, so the app can show them in a SnackBar
+    state = 'public' if is_public else 'private'
+    return Response({'is_public': journal.is_public, 'message': f'{planting.display_name} is now {state}'})
