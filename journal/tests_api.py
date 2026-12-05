@@ -11,12 +11,20 @@ from rest_framework.test import APITestCase
 
 from accounts.models import Profile
 from gardens.models import Garden, Planting
-from journal.models import JournalEntry, PlantJournal
+from journal.models import EntryPhoto, JournalEntry, PlantJournal
+from journal.tests import make_image
 
 # Photo files made during tests go here, never into the real media/ folder
 TEST_MEDIA = tempfile.mkdtemp()
 LIST_URL = reverse('journal_api:journal_list')
 MY_PLANTS_URL = reverse('journal_api:my_plants')
+
+
+def plant_url(planting):
+    return reverse('journal_api:plant_detail', args=[planting.pk])
+
+def entry_url(entry):
+    return reverse('journal_api:entry_detail', args=[entry.pk])
 
 
 @override_settings(MEDIA_ROOT=TEST_MEDIA)
@@ -119,3 +127,71 @@ class MyPlantsApiTest(JournalApiTestCase):
         names = {plant['display_name'] for plant in response.data['results']}
         self.assertEqual(names, {'Cherry Tomato', "Bird's eye chili"})
         self.assertEqual(response.data['results'][0]['garden_name'], 'Tebet Rooftop Garden')
+
+
+class PlantDetailApiTest(JournalApiTestCase):
+    def test_owner_sees_a_private_journal(self):
+        self.use_token(self.grower)
+        data = self.client.get(plant_url(self.tomato)).data
+        self.assertTrue(data['is_owner'])
+        self.assertFalse(data['is_public'])
+        self.assertEqual(data['grower_name'], 'Ranu')
+        # Newest first, like the website timeline
+        self.assertEqual([entry['id'] for entry in data['entries']], [self.latest.pk, self.first.pk])
+
+    def test_others_see_the_plant_but_not_a_private_journal(self):
+        for user in (None, self.other_grower):
+            if user:
+                self.use_token(user)
+            response = self.client.get(plant_url(self.tomato))
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertFalse(response.data['is_owner'])
+            self.assertEqual(response.data['entries'], [])
+
+    def test_others_see_a_public_journal(self):
+        PlantJournal.objects.filter(planting=self.tomato).update(is_public=True)
+        self.use_token(self.other_grower)
+        self.assertEqual(len(self.client.get(plant_url(self.tomato)).data['entries']), 2)
+
+    def test_private_garden_gives_403_except_to_the_owner(self):
+        self.garden.is_public = False
+        self.garden.save()
+        self.assertEqual(self.client.get(plant_url(self.tomato)).status_code, status.HTTP_403_FORBIDDEN)
+        self.use_token(self.grower)
+        self.assertEqual(self.client.get(plant_url(self.tomato)).status_code, status.HTTP_200_OK)
+
+    def test_inactive_owner_gives_403(self):
+        self.grower.is_active = False
+        self.grower.save()
+        self.assertEqual(self.client.get(plant_url(self.tomato)).status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_missing_plant_gives_404(self):
+        response = self.client.get(reverse('journal_api:plant_detail', args=[99999]))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class EntryDetailApiTest(JournalApiTestCase):
+    def test_owner_reads_an_entry_with_labels_and_photos(self):
+        EntryPhoto.objects.create(entry=self.latest, url='https://example.com/tomato.jpg')
+        self.use_token(self.grower)
+        data = self.client.get(entry_url(self.latest)).data
+        self.assertEqual((data['stage_label'], data['health_label']), ('Fruiting', 'Healthy'))
+        self.assertEqual(data['height_cm'], 92)
+        self.assertEqual(data['photos'][0]['src'], 'https://example.com/tomato.jpg')
+
+    def test_uploaded_photo_gets_a_full_address(self):
+        EntryPhoto.objects.create(entry=self.latest, image=make_image())
+        self.use_token(self.grower)
+        src = self.client.get(entry_url(self.latest)).data['photos'][0]['src']
+        # The phone can't open /media/..., it needs the whole address
+        self.assertTrue(src.startswith('http://testserver/media/journal/'))
+
+    def test_private_journal_entry_gives_403_to_others(self):
+        self.use_token(self.other_grower)
+        response = self.client.get(entry_url(self.latest))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data['detail'], 'This journal is private.')
+
+    def test_public_journal_entry_is_open_to_visitors(self):
+        PlantJournal.objects.filter(planting=self.tomato).update(is_public=True)
+        self.assertEqual(self.client.get(entry_url(self.latest)).status_code, status.HTTP_200_OK)
