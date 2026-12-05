@@ -1,4 +1,5 @@
 import shutil
+import os
 import tempfile
 from datetime import date, time, timedelta
 
@@ -285,3 +286,75 @@ class VisibilityApiTest(JournalApiTestCase):
         self.use_token(self.grower)
         response = self.client.post(self.url(self.tomato), {'is_public': 'yes'}, format='json')
         self.assertEqual(response.data, {'errors': {'is_public': ['Send true or false.']}})
+
+
+class EntryEditDeleteApiTest(JournalApiTestCase):
+    def test_needs_login_and_ownership(self):
+        url = entry_url(self.latest)
+        self.assertEqual(self.client.put(url, entry_body(self.tomato), format='json').status_code, 401)
+        self.assertEqual(self.client.delete(url).status_code, 401)
+        self.use_token(self.other_grower)
+        response = self.client.put(url, entry_body(self.tomato, observation='Hacked'), format='json')
+        self.assertEqual(response.data['detail'], 'You can only change your own entries.')
+        self.assertEqual(self.client.delete(url).status_code, status.HTTP_403_FORBIDDEN)
+        self.latest.refresh_from_db()   # still there, still the same
+        self.assertEqual(self.latest.observation, 'First fruits set on the lower truss.')
+
+    def test_owner_edits_an_entry(self):
+        self.use_token(self.grower)
+        # Sending another plant does nothing: editing never moves an entry
+        body = entry_body(self.chili, stage='harvested', height_cm=100.5)
+        response = self.client.put(entry_url(self.latest), body, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['stage_label'], 'Harvested')
+        self.latest.refresh_from_db()
+        self.assertEqual((self.latest.planting, self.latest.height_cm), (self.tomato, 100.5))
+
+    def test_put_needs_the_whole_entry(self):
+        self.use_token(self.grower)
+        response = self.client.put(entry_url(self.latest), {'observation': 'Only this'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('date', response.data['errors'])
+        self.assertIn('height_cm', response.data['errors'])
+
+    def test_removes_and_adds_photos(self):
+        old = EntryPhoto.objects.create(entry=self.latest, url='https://example.com/a.jpg')
+        EntryPhoto.objects.create(entry=self.latest, url='https://example.com/b.jpg')
+        self.use_token(self.grower)
+        body = entry_body(self.tomato, remove_photos=[old.pk], photo_urls=['https://example.com/c.jpg'])
+        response = self.client.put(entry_url(self.latest), body, format='json')
+        srcs = [photo['src'] for photo in response.data['photos']]
+        self.assertEqual(srcs, ['https://example.com/b.jpg', 'https://example.com/c.jpg'])
+        self.assertFalse(EntryPhoto.objects.filter(pk=old.pk).exists())
+
+    def test_cannot_remove_someone_elses_photo(self):
+        okra_entry = JournalEntry.objects.get(planting=self.okra)
+        their_photo = EntryPhoto.objects.create(entry=okra_entry, url='https://example.com/okra.jpg')
+        self.use_token(self.grower)
+        body = entry_body(self.tomato, remove_photos=[their_photo.pk])
+        response = self.client.put(entry_url(self.latest), body, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('remove_photos', response.data['errors'])
+        self.assertTrue(EntryPhoto.objects.filter(pk=their_photo.pk).exists())
+
+    def test_photo_limit_counts_the_photos_already_there(self):
+        for letter in 'abc':
+            EntryPhoto.objects.create(entry=self.latest, url=f'https://example.com/{letter}.jpg')
+        self.use_token(self.grower)
+        body = entry_body(self.tomato, photo_urls=['https://example.com/new.jpg'] * 3)
+        response = self.client.put(entry_url(self.latest), body, format='json')
+        self.assertEqual(response.data['errors'], {'photo_urls': ['You can add up to 5 photos to one entry.']})
+        body = entry_body(self.tomato, photo_urls=['https://example.com/new.jpg'] * 6)
+        response = self.client.put(entry_url(self.latest), body, format='json')
+        self.assertEqual(response.data['errors'], {'photo_urls': ['You can add up to 5 photos to one entry.']})
+
+    def test_delete_removes_the_entry_and_its_photo_files(self):
+        photo = EntryPhoto.objects.create(entry=self.latest, image=make_image())
+        path = photo.image.path
+        self.assertTrue(os.path.exists(path))
+        self.use_token(self.grower)
+        response = self.client.delete(entry_url(self.latest))
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(response.content, b'')   # 204 has no body, so the app mustn't read JSON from it
+        self.assertFalse(JournalEntry.objects.filter(pk=self.latest.pk).exists())
+        self.assertFalse(os.path.exists(path))
