@@ -8,16 +8,20 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 
 from accounts.permissions import IsGrower, check_object_permissions
-from journal.forms import JournalFilterForm
+from accounts.api_views import NOT_AN_OBJECT
+from accounts.views import form_errors
+from journal.forms import MAX_PHOTOS, JournalEntryForm,JournalFilterForm
 from journal.models import JournalEntry, PlantJournal
 from journal.permissions import IsEntryOwnerOrReadOnly, IsPlantingOwnerOrReadOnly
 from journal.serializers import (
     JournalEntrySerializer, JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer,
 )
-from journal.views import journal_plants
+from journal.views import journal_plants, save_new_photos
 from gardens.models import Planting
 
 PLANTS_PER_PAGE = 10
+ENTRY_FIELDS = ('planting', 'date', 'time', 'height_cm', 'stage', 'health', 'observation')
+PHOTO_LINK_FIELDS = ('photo_1', 'photo_2', 'photo_3', 'photo_4', 'photo_5')
 
 
 def public_journal():
@@ -69,6 +73,36 @@ def check_can_view(request, planting):
     if not is_owner and not (garden.is_public and garden.owner.is_active):
         raise PermissionDenied("You don't have access to this plant.")
     return is_owner
+
+
+def entry_form_data(request, fields):
+    # Turns the JSON body into data for JournalEntryForm. Returns (data, None), or (None, errors)
+    if not isinstance(request.data, dict):
+        return None, NOT_AN_OBJECT['errors']
+
+    data = {name: request.data.get(name) for name in fields}
+
+    # The website form has five hidden link fields, so the list of links fills photo_1 to photo_5
+    urls = request.data.get('photo_urls') or []
+    if not isinstance(urls, list):
+        return None, {'photo_urls': ['Send the photo links as a list.']}
+    if len(urls) > MAX_PHOTOS:
+        return None, {'photo_urls': [f'You can add up to {MAX_PHOTOS} photos to one entry.']}
+    for number, url in enumerate(urls, start=1):
+        data[f'photo_{number}'] = url
+    return data, None
+
+
+def entry_errors(form):
+    # The form's errors in the group's shape, with every photo message under photo_urls,
+    # the field the phone sent, instead of photos or photo_1 to photo_5
+    errors = form_errors(form)
+    photo_messages = []
+    for name in ('photos',) + PHOTO_LINK_FIELDS:
+        photo_messages += errors.pop(name, [])
+    if photo_messages:
+        errors['photo_urls'] = photo_messages
+    return errors
 
 
 # No login needed to read, like the website's plant page; a token just tells us if you're the owner
@@ -127,3 +161,23 @@ def plant_visibility_api(request, planting_id):
     # Same words as the website's toast, so the app can show them in a SnackBar
     state = 'public' if is_public else 'private'
     return Response({'is_public': journal.is_public, 'message': f'{planting.display_name} is now {state}'})
+
+
+@api_view(['POST'])
+@permission_classes([IsGrower])
+def entry_create_api(request):
+    data, errors = entry_form_data(request, ENTRY_FIELDS)
+    if errors:
+        return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    # The website's form, so the rules and messages are the same: only your own plants,
+    # no future dates, not before the planting date, at most 5 photos
+    form = JournalEntryForm(request.user, data=data)
+    if not form.is_valid():
+        return Response({'errors': entry_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+
+    entry = form.save()
+    save_new_photos(entry, form)
+    # Same as the website: the plant gets a journal (private by default) with its first entry
+    PlantJournal.objects.get_or_create(planting=entry.planting)
+    return Response(JournalEntrySerializer(entry, context={'request': request}).data, status=status.HTTP_201_CREATED)
