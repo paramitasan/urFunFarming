@@ -1,10 +1,11 @@
 import shutil
 import tempfile
-from datetime import date, time
+from datetime import date, time, timedelta
 
 from django.contrib.auth.models import User
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
@@ -18,6 +19,7 @@ from journal.tests import make_image
 TEST_MEDIA = tempfile.mkdtemp()
 LIST_URL = reverse('journal_api:journal_list')
 MY_PLANTS_URL = reverse('journal_api:my_plants')
+CREATE_URL = reverse('journal_api:entry_create')
 
 
 def plant_url(planting):
@@ -25,6 +27,15 @@ def plant_url(planting):
 
 def entry_url(entry):
     return reverse('journal_api:entry_detail', args=[entry.pk])
+
+def entry_body(planting, **changes):
+    # A valid entry as the phone sends it, with any field swapped out for a test
+    body = {
+        'planting': planting.pk, 'date': '2026-10-28', 'time': '08:00', 'height_cm': 95,
+        'stage': 'fruiting', 'health': 'healthy', 'observation': 'More fruit this week.',
+    }
+    body.update(changes)
+    return body
 
 
 @override_settings(MEDIA_ROOT=TEST_MEDIA)
@@ -195,3 +206,82 @@ class EntryDetailApiTest(JournalApiTestCase):
     def test_public_journal_entry_is_open_to_visitors(self):
         PlantJournal.objects.filter(planting=self.tomato).update(is_public=True)
         self.assertEqual(self.client.get(entry_url(self.latest)).status_code, status.HTTP_200_OK)
+
+
+class EntryCreateApiTest(JournalApiTestCase):
+    def test_needs_a_grower(self):
+        self.assertEqual(self.client.post(CREATE_URL, entry_body(self.tomato), format='json').status_code, 401)
+        self.use_token(self.buyer)
+        self.assertEqual(self.client.post(CREATE_URL, entry_body(self.tomato), format='json').status_code, 403)
+
+    def test_creates_an_entry_with_photo_links(self):
+        self.use_token(self.grower)
+        links = ['https://example.com/a.jpg', 'https://example.com/b.jpg']
+        response = self.client.post(CREATE_URL, entry_body(self.chili, photo_urls=links), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        entry = JournalEntry.objects.get(pk=response.data['id'])
+        self.assertEqual(entry.planting, self.chili)
+        self.assertEqual([photo['src'] for photo in response.data['photos']], links)
+        # Like the website, the first entry gives the plant a private journal
+        self.assertFalse(PlantJournal.objects.get(planting=self.chili).is_public)
+
+    def test_follows_the_website_form_rules(self):
+        self.use_token(self.grower)
+        tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
+        cases = [
+            (entry_body(self.tomato, date=tomorrow), 'date', "The date can't be in the future."),
+            (entry_body(self.tomato, date='2026-09-01'), 'date', "The date can't be before this plant was planted (5 Sep 2026)."),
+            (entry_body(self.tomato, observation='  '), 'observation', 'Please write what you noticed.'),
+            (entry_body(self.okra), 'planting', 'Select a valid choice. That choice is not one of the available choices.'),
+        ]
+        for body, field, message in cases:
+            response = self.client.post(CREATE_URL, body, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(response.data['errors'][field], [message])
+        self.assertEqual(JournalEntry.objects.count(), 3)   # nothing was saved
+
+    def test_photo_link_errors_come_under_photo_urls(self):
+        self.use_token(self.grower)
+        cases = [
+            (['https://example.com/a.jpg'] * 6, 'You can add up to 5 photos to one entry.'),
+            (['https://example.com/a.jpg', 'not a link'], 'Enter a valid URL.'),
+            ('https://example.com/a.jpg', 'Send the photo links as a list.'),
+        ]
+        for links, message in cases:
+            response = self.client.post(CREATE_URL, entry_body(self.tomato, photo_urls=links), format='json')
+            self.assertEqual(response.data['errors'], {'photo_urls': [message]})
+
+    def test_body_must_be_an_object(self):
+        self.use_token(self.grower)
+        response = self.client.post(CREATE_URL, ['not', 'an', 'object'], format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('__all__', response.data['errors'])
+
+
+class VisibilityApiTest(JournalApiTestCase):
+    def url(self, planting):
+        return reverse('journal_api:plant_visibility', args=[planting.pk])
+
+    def test_needs_login_and_ownership(self):
+        self.assertEqual(self.client.post(self.url(self.tomato), {'is_public': True}, format='json').status_code, 401)
+        self.use_token(self.other_grower)
+        response = self.client.post(self.url(self.tomato), {'is_public': True}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(PlantJournal.objects.get(planting=self.tomato).is_public)
+
+    def test_sets_the_value_instead_of_toggling(self):
+        self.use_token(self.grower)
+        for _ in range(2):
+            response = self.client.post(self.url(self.tomato), {'is_public': True}, format='json')
+            self.assertEqual(response.data, {'is_public': True, 'message': 'Cherry Tomato is now public'})
+        self.assertTrue(PlantJournal.objects.get(planting=self.tomato).is_public)
+
+    def test_makes_a_journal_for_a_plant_without_one(self):
+        self.use_token(self.grower)
+        self.client.post(self.url(self.chili), {'is_public': True}, format='json')
+        self.assertTrue(PlantJournal.objects.get(planting=self.chili).is_public)
+
+    def test_only_true_or_false(self):
+        self.use_token(self.grower)
+        response = self.client.post(self.url(self.tomato), {'is_public': 'yes'}, format='json')
+        self.assertEqual(response.data, {'errors': {'is_public': ['Send true or false.']}})
