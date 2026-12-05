@@ -51,20 +51,10 @@ def has_missing_required(form):
     )
 
 
-@login_required(login_url='/login')
-def index(request):
-    if not is_grower(request.user):
-        # The journal pages don't exist for buyers, they only see public plant pages
-        raise Http404
+def journal_plants(user, filters):
+    my_plants = Planting.objects.filter(garden__owner=user)
 
-    form = JournalFilterForm(request.user, request.GET)
-    # A filter value that isn't one of the choices (typed into the address bar) is ignored
-    filters = form.cleaned_data if form.is_valid() else {}
-
-    my_plants = Planting.objects.filter(garden__owner=request.user)
-
-    # One row per plant with its latest entry. The database works out the latest entry and the count,
-    # so filtering, sorting and paging happen there and only this page's entries are loaded
+    # The database works out the latest entry and the count, so filtering, sorting and paging happen there
     entries = JournalEntry.objects.filter(planting=OuterRef('pk')).order_by('-date', '-time', '-id')
     entry_count = JournalEntry.objects.filter(planting=OuterRef('pk')).values('planting').annotate(n=Count('pk')).values('n')
     plants = my_plants.annotate(
@@ -76,26 +66,45 @@ def index(request):
         latest_height=Subquery(entries.values('height_cm')[:1]),
         entry_count=Subquery(entry_count),
     ).filter(latest_id__isnull=False)
+
     if filters.get('plant'):
         plants = plants.filter(pk=filters['plant'].pk)
+
     if filters.get('q'):
         query = filters['q']
         notes = JournalEntry.objects.filter(planting=OuterRef('pk'), observation__icontains=query)
         plants = plants.filter(Q(name__icontains=query) | Q(crop__icontains=query) | Exists(notes))
+
     # Stage and health are checked on each plant's latest entry
     if filters.get('stage'):
         plants = plants.filter(latest_stage=filters['stage'])
+
     if filters.get('health'):
         plants = plants.filter(latest_health=filters['health'])
 
     sort = filters.get('sort') or 'recent'
     order = {
-        # Same fallback as Planting.display_name
         'name': (Lower(Coalesce(NullIf('name', Value('')), 'crop')), 'pk'),
         'tallest': ('-latest_height', 'pk'),
         'oldest': ('latest_date', 'latest_time', 'latest_id'),
     }.get(sort, ('-latest_date', '-latest_time', '-latest_id'))
-    plants = plants.select_related('garden').order_by(*order)
+
+    return plants.select_related('garden').order_by(*order)
+
+    
+@login_required(login_url='/login')
+def index(request):
+    if not is_grower(request.user):
+        # The journal pages don't exist for buyers, they only see public plant pages
+        raise Http404
+
+    form = JournalFilterForm(request.user, request.GET)
+    # A filter value that isn't one of the choices (typed into the address bar) is ignored
+    filters = form.cleaned_data if form.is_valid() else {}
+
+    my_plants = Planting.objects.filter(garden__owner=request.user)
+    # One row per plant with its latest entry, filtered and sorted (shared with the journal API)
+    plants = journal_plants(request.user, filters)
 
     paginator = Paginator(plants, 10)
     page_obj = paginator.get_page(request.GET.get('page'))
