@@ -9,7 +9,9 @@ from rest_framework.permissions import AllowAny
 from accounts.permissions import IsGrower
 from journal.forms import JournalFilterForm
 from journal.models import JournalEntry, PlantJournal
-from journal.serializers import JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer
+from journal.serializers import (
+    JournalEntrySerializer, JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer,
+)
 from journal.views import journal_plants
 from gardens.models import Planting
 
@@ -87,3 +89,18 @@ def plant_detail_api(request, planting_id):
         planting, context={'request': request, 'is_owner': is_owner, 'entries': entries},
     )
     return Response(serializer.data)
+
+
+# Reading one entry follows the plant page's rules. Piece 4 adds PUT and DELETE to this view
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def entry_detail_api(request, entry_id):
+    entry = get_object_or_404(
+        JournalEntry.objects.select_related('planting__garden__owner').prefetch_related('photos'),
+        pk=entry_id,
+    )
+    is_owner = check_can_view(request, entry.planting)
+    # On the plant page a private journal shows no entries, so one entry gives 403 here
+    if not is_owner and not PlantJournal.objects.filter(planting=entry.planting, is_public=True).exists():
+        raise PermissionDenied('This journal is private.')
+    return Response(JournalEntrySerializer(entry, context={'request': request}).data)
