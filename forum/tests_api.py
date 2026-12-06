@@ -453,3 +453,117 @@ class ForumAnsweredApiTest(ForumApiTestCase):
         self.use_token(self.alice)
         response = self.client.post(reverse('forum_api:forum_answered', args=[999]))
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ReplyApiTestCase(ForumApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.forum = make_forum(self.alice)
+        self.reply = Reply.objects.create(forum=self.forum, author=self.bob, body='Water less')
+        self.create_url = reverse('forum_api:reply_create', args=[self.forum.pk])
+        self.detail_url = reverse('forum_api:reply_detail', args=[self.reply.pk])
+        self.vote_url = reverse('forum_api:reply_vote', args=[self.reply.pk])
+
+
+class ReplyWritesNeedLoginTest(ReplyApiTestCase):
+    def test_visitor_gets_401_on_every_reply_write(self):
+        calls = [
+            ('post', self.create_url),
+            ('put', self.detail_url),
+            ('delete', self.detail_url),
+            ('post', self.vote_url),
+        ]
+        for method, url in calls:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, {}, format='json')
+                self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Reply.objects.count(), 1)
+
+
+class ReplyCreateApiTest(ReplyApiTestCase):
+    def test_member_creates_reply(self):
+        self.use_token(self.alice)
+        response = self.client.post(self.create_url, {'body': 'Try shade'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(set(response.data), REPLY_FIELDS)
+        reply = Reply.objects.get(pk=response.data['id'])
+        self.assertEqual((reply.author, reply.forum), (self.alice, self.forum))
+        self.assertEqual(response.data['author']['username'], 'alice')
+        self.assertNotIn('@example.com', str(response.data))
+
+    def test_empty_body_gives_the_website_message(self):
+        self.use_token(self.alice)
+        response = self.client.post(self.create_url, {'body': '  '}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['errors']['body'], ['Answer can’t be empty'])
+
+    def test_missing_post_gives_404(self):
+        self.use_token(self.alice)
+        url = reverse('forum_api:reply_create', args=[999])
+        self.assertEqual(self.client.post(url, {'body': 'x'}, format='json').status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_json_list_body_is_rejected(self):
+        self.use_token(self.alice)
+        response = self.client.post(self.create_url, ['x'], format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class ReplyEditDeleteApiTest(ReplyApiTestCase):
+    def test_author_edits_reply(self):
+        self.use_token(self.bob)
+        response = self.client.put(self.detail_url, {'body': 'Water much less'}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['body'], 'Water much less')
+        self.reply.refresh_from_db()
+        self.assertEqual(self.reply.body, 'Water much less')
+
+    def test_edit_with_empty_body_gives_400(self):
+        self.use_token(self.bob)
+        response = self.client.put(self.detail_url, {'body': ''}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_other_member_cannot_edit_or_delete(self):
+        self.use_token(self.alice)
+        edit = self.client.put(self.detail_url, {'body': 'hijack'}, format='json')
+        delete = self.client.delete(self.detail_url)
+        self.assertEqual((edit.status_code, delete.status_code), (status.HTTP_403_FORBIDDEN, status.HTTP_403_FORBIDDEN))
+        self.reply.refresh_from_db()
+        self.assertEqual(self.reply.body, 'Water less')
+
+    def test_author_deletes_reply_and_its_votes(self):
+        ReplyVote.objects.create(reply=self.reply, user=self.alice)
+        self.use_token(self.bob)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Reply.objects.exists())
+        self.assertFalse(ReplyVote.objects.exists())
+        self.assertTrue(Forum.objects.filter(pk=self.forum.pk).exists())
+
+    def test_missing_reply_gives_404(self):
+        self.use_token(self.bob)
+        url = reverse('forum_api:reply_detail', args=[999])
+        self.assertEqual(self.client.put(url, {'body': 'x'}, format='json').status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.delete(url).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_reply_detail_has_no_get(self):
+        self.use_token(self.bob)
+        self.assertEqual(self.client.get(self.detail_url).status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+class ReplyVoteApiTest(ReplyApiTestCase):
+    def test_vote_toggles_on_and_off(self):
+        self.use_token(self.alice)
+        self.assertEqual(self.client.post(self.vote_url).data, {'voted': True, 'count': 1})
+        self.assertEqual(self.client.post(self.vote_url).data, {'voted': False, 'count': 0})
+
+    def test_vote_shows_up_in_post_detail(self):
+        self.use_token(self.alice)
+        self.client.post(self.vote_url)
+        detail = self.client.get(reverse('forum_api:forum_detail', args=[self.forum.pk]))
+        [item] = detail.data['replies']
+        self.assertEqual((item['vote_count'], item['user_voted']), (1, True))
+
+    def test_missing_reply_gives_404(self):
+        self.use_token(self.alice)
+        response = self.client.post(reverse('forum_api:reply_vote', args=[999]))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
