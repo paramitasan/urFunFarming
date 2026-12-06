@@ -1,5 +1,4 @@
-"""Read-only forum API, a worked example of protecting endpoints.
-
+"""
 GET    /api/forum/       open to everyone, like the list page
 POST   /api/forum/                  requires login, create a post
 GET    /api/forum/<pk>/             requires login, like the discussion page
@@ -7,6 +6,11 @@ PUT    /api/forum/<pk>/             requires login, author only, edit a post
 DELETE /api/forum/<pk>/             requires login, author only, delete a post
 POST   /api/forum/<pk>/vote/        requires login, toggle upvote
 POST   /api/forum/<pk>/answered/    requires login, author only, toggle answered
+
+POST   /api/forum/<pk>/replies/       requires login, add a reply
+PUT    /api/forum/replies/<pk>/       requires login, author only, edit a reply
+DELETE /api/forum/replies/<pk>/       requires login, author only, delete a reply
+POST   /api/forum/replies/<pk>/vote/  requires login, toggle upvote
 """
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
@@ -16,9 +20,9 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
-from forum.forms import ForumForm
-from forum.models import Forum, ForumVote, ReplyVote
-from forum.serializers import ForumDetailSerializer, ForumMemberSerializer, ForumVisitorSerializer
+from forum.forms import ForumForm, ReplyForm
+from forum.models import Forum, ForumVote, Reply, ReplyVote
+from forum.serializers import ForumDetailSerializer, ForumMemberSerializer, ForumVisitorSerializer, ReplySerializer
 from forum.views import FORUM_SORTS, FORUMS_PER_PAGE, REPLY_SORTS, _reply_sort, _toggle_vote, _with_votes
 
 
@@ -187,3 +191,68 @@ def forum_answered_api(request, pk):
     new_value = not forum.is_answered
     Forum.objects.filter(pk=pk).update(is_answered=new_value)
     return Response({'is_answered': new_value})
+
+def _reply_response(request, pk, code=status.HTTP_200_OK):
+    reply = _with_votes(
+        Reply.objects.select_related('author__profile'), request.user, ReplyVote, 'reply',
+    ).get(pk=pk)
+    return Response(ReplySerializer(reply, context={'request': request}).data, status=code)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reply_create_api(request, pk):
+    forum = Forum.objects.filter(pk=pk).first()
+    if forum is None:
+        return _error('This post does not exist.', status.HTTP_404_NOT_FOUND)
+    if not isinstance(request.data, dict):
+        return _error(NOT_AN_OBJECT, status.HTTP_400_BAD_REQUEST)
+
+    form = ReplyForm(request.data)
+    if not form.is_valid():
+        return Response({'errors': _form_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+
+    reply = form.save(commit=False)
+    reply.forum = forum
+    reply.author = request.user
+    reply.save()
+    return _reply_response(request, reply.pk, status.HTTP_201_CREATED)
+
+
+@api_view(['PUT', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def reply_detail_api(request, pk):
+    reply = Reply.objects.filter(pk=pk).first()
+    if reply is None:
+        return _error('This answer does not exist.', status.HTTP_404_NOT_FOUND)
+
+    if request.method == 'DELETE':
+        if reply.author_id != request.user.pk:
+            return _error('You can only delete your own answers.', status.HTTP_403_FORBIDDEN)
+        reply.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    # PUT
+    if reply.author_id != request.user.pk:
+        return _error('You can only edit your own answers.', status.HTTP_403_FORBIDDEN)
+    if not isinstance(request.data, dict):
+        return _error(NOT_AN_OBJECT, status.HTTP_400_BAD_REQUEST)
+
+    form = ReplyForm(request.data, instance=reply)
+    if not form.is_valid():
+        return Response({'errors': _form_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+
+    if form.has_changed():
+        form.save()
+    return _reply_response(request, pk)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reply_vote_api(request, pk):
+    reply = Reply.objects.filter(pk=pk).first()
+    if reply is None:
+        return _error('This answer does not exist.', status.HTTP_404_NOT_FOUND)
+
+    voted = _toggle_vote(request.user, ReplyVote, 'reply', reply)
+    return Response({'voted': voted, 'count': reply.votes.count()})
