@@ -1,5 +1,5 @@
 """
-GET    /api/forum/       open to everyone, like the list page
+GET    /api/forum/                  open to everyone, like the list page
 POST   /api/forum/                  requires login, create a post
 GET    /api/forum/<pk>/             requires login, like the discussion page
 PUT    /api/forum/<pk>/             requires login, author only, edit a post
@@ -11,13 +11,15 @@ POST   /api/forum/<pk>/replies/       requires login, add a reply
 PUT    /api/forum/replies/<pk>/       requires login, author only, edit a reply
 DELETE /api/forum/replies/<pk>/       requires login, author only, delete a reply
 POST   /api/forum/replies/<pk>/vote/  requires login, toggle upvote
+
+GET    /api/forum/topics/             open to everyone, the topic choices
 """
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
 from forum.forms import ForumForm, ReplyForm
@@ -256,3 +258,11 @@ def reply_vote_api(request, pk):
 
     voted = _toggle_vote(request.user, ReplyVote, 'reply', reply)
     return Response({'voted': voted, 'count': reply.votes.count()})
+
+
+# Static list, so a stale token in the request is ignored instead of giving 401
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def forum_topics_api(request):
+    return Response({'topics': [{'value': value, 'label': label} for value, label in Forum.Topic.choices]})
