@@ -272,3 +272,60 @@ class WebsiteLoginUnchangedTest(ApiAuthTestCase):
         self.assertIn('sessionid', self.client.cookies)
         self.assertIn('last_login', response.cookies)
         self.assertFalse(Token.objects.exists())
+
+
+class CorsTest(APITestCase):
+    """CORS for `flutter run -d chrome`: only /api/ and /media/, only localhost origins, never credentials."""
+
+    LOCALHOST = 'http://localhost:53421'
+
+    def preflight(self, origin, url=None):
+        return self.client.options(
+            url or reverse('accounts_api:login'),
+            HTTP_ORIGIN=origin,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD='POST',
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS='authorization, content-type',
+        )
+
+    def assert_allowed_preflight(self, origin):
+        response = self.preflight(origin)
+        self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), origin)
+        allowed = {h.strip().lower() for h in response.headers.get('Access-Control-Allow-Headers', '').split(',')}
+        self.assertIn('authorization', allowed)
+        self.assertIn('content-type', allowed)
+        self.assertNotIn('Access-Control-Allow-Credentials', response.headers)
+
+    def test_preflight_from_localhost(self):
+        self.assert_allowed_preflight(self.LOCALHOST)
+
+    def test_preflight_from_127_0_0_1(self):
+        self.assert_allowed_preflight('http://127.0.0.1:8080')
+
+    def test_normal_api_get_has_the_header_too(self):
+        response = self.client.get(reverse('forum_api:forum_list'), HTTP_ORIGIN=self.LOCALHOST)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), self.LOCALHOST)
+        self.assertNotIn('Access-Control-Allow-Credentials', response.headers)
+
+    def test_other_origins_get_no_header(self):
+        for origin in ('https://evil.example', 'http://localhost.evil.example', 'https://localhost:53421'):
+            with self.subTest(origin=origin):
+                for response in (self.preflight(origin), self.client.get(reverse('forum_api:forum_list'), HTTP_ORIGIN=origin)):
+                    self.assertNotIn('Access-Control-Allow-Origin', response.headers)
+                    self.assertNotIn('Access-Control-Allow-Credentials', response.headers)
+
+    def test_website_pages_get_no_header_even_from_localhost(self):
+        for url in (reverse('accounts:login'), reverse('main:show_main'), '/admin/login/'):
+            with self.subTest(url=url):
+                response = self.client.get(url, HTTP_ORIGIN=self.LOCALHOST)
+                self.assertNotIn('Access-Control-Allow-Origin', response.headers)
+                self.assertNotIn('Access-Control-Allow-Credentials', response.headers)
+        response = self.preflight(self.LOCALHOST, url=reverse('accounts:login'))
+        self.assertNotIn('Access-Control-Allow-Origin', response.headers)
+
+    def test_media_gets_the_header_for_flutter_image_downloads(self):
+        response = self.client.get('/media/forum/missing.jpg', HTTP_ORIGIN=self.LOCALHOST)
+        self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), self.LOCALHOST)
+        # /static/ is left to WhiteNoise, which already sends "*" on public files; corsheaders must not echo the origin
+        response = self.client.get('/static/css/style.css', HTTP_ORIGIN=self.LOCALHOST)
+        self.assertNotEqual(response.headers.get('Access-Control-Allow-Origin'), self.LOCALHOST)
