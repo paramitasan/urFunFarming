@@ -2,9 +2,12 @@ from django.contrib.auth.signals import user_logged_in
 from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.decorators import (
+    api_view, authentication_classes, permission_classes, throttle_classes, throttle_scope,
+)
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from accounts.forms import LoginForm, RegisterForm
 from accounts.serializers import UserSerializer
@@ -15,9 +18,12 @@ NOT_AN_OBJECT = {'errors': {'__all__': ['Send the fields as a JSON object or for
 
 # Register and login take no credentials, so a stale token or a browser session
 # never blocks them, and session CSRF checks do not apply.
+# Both are limited to 10 tries a minute per client (the 'auth' rate), so passwords can't be guessed endlessly.
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
+@throttle_classes([ScopedRateThrottle])
+@throttle_scope('auth')
 def register_api(request):
     # A JSON list or string has no fields for the form to read
     if not isinstance(request.data, dict):
@@ -35,6 +41,8 @@ def register_api(request):
 @api_view(['POST'])
 @authentication_classes([])
 @permission_classes([AllowAny])
+@throttle_classes([ScopedRateThrottle])
+@throttle_scope('auth')
 def login_api(request):
     if not isinstance(request.data, dict):
         return Response(NOT_AN_OBJECT, status=status.HTTP_400_BAD_REQUEST)

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from django.contrib.auth.models import AnonymousUser, User
+from django.core.cache import cache
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, permission_classes
@@ -30,6 +31,8 @@ def owned_view(request, key):
 
 class PermissionTestCase(APITestCase):
     def setUp(self):
+        # The auth API is rate limited and the cache outlives a test, so every test starts with a clean count
+        cache.clear()
         self.factory = APIRequestFactory()
         self.grower = User.objects.create_user('grower', password='x')
         Profile.objects.create(user=self.grower, display_name='Grower', is_grower=True)

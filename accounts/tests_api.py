@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -13,6 +14,8 @@ USER_FIELDS = {'username', 'display_name', 'is_grower', 'is_buyer', 'last_login'
 
 class ApiAuthTestCase(APITestCase):
     def setUp(self):
+        # The auth API is rate limited and the cache outlives a test, so every test starts with a clean count
+        cache.clear()
         self.user = User.objects.create_user('idris_k', password=PASSWORD, email='idris@example.com')
         self.profile = Profile.objects.create(user=self.user, display_name='Muhammad Idris', is_grower=True)
 
@@ -22,6 +25,10 @@ class ApiAuthTestCase(APITestCase):
 
 class RegisterApiTest(APITestCase):
     url = reverse('accounts_api:register')
+
+    def setUp(self):
+        # The auth API is rate limited and the cache outlives a test, so every test starts with a clean count
+        cache.clear()
 
     def data(self, **extra):
         return {
@@ -329,3 +336,48 @@ class CorsTest(APITestCase):
         # /static/ is left to WhiteNoise, which already sends "*" on public files; corsheaders must not echo the origin
         response = self.client.get('/static/css/style.css', HTTP_ORIGIN=self.LOCALHOST)
         self.assertNotEqual(response.headers.get('Access-Control-Allow-Origin'), self.LOCALHOST)
+
+
+class AuthThrottleTest(ApiAuthTestCase):
+    """Login and register allow 10 tries a minute per client, then answer 429."""
+
+    def test_eleventh_login_in_a_minute_is_refused(self):
+        url = reverse('accounts_api:login')
+        # The first 10 get their normal answers: wrong passwords stay 400, the right one is 200
+        for attempt in range(9):
+            response = self.client.post(url, {'username': 'idris_k', 'password': 'wrong'}, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, attempt)
+        response = self.client.post(url, {'username': 'idris_k', 'password': PASSWORD}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        response = self.client.post(url, {'username': 'idris_k', 'password': PASSWORD}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertIn('Retry-After', response.headers)
+
+    def test_eleventh_register_in_a_minute_is_refused(self):
+        url = reverse('accounts_api:register')
+        for attempt in range(10):
+            response = self.client.post(url, {}, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, attempt)
+        response = self.client.post(url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_login_and_register_share_the_auth_limit_per_client(self):
+        # Same scope, so a client can't get 10 more guesses by switching endpoint
+        for _ in range(5):
+            self.client.post(reverse('accounts_api:login'), {'username': 'idris_k', 'password': 'wrong'}, format='json')
+            self.client.post(reverse('accounts_api:register'), {}, format='json')
+        response = self.client.post(reverse('accounts_api:login'), {'username': 'idris_k', 'password': PASSWORD}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_other_clients_and_the_website_login_are_not_limited(self):
+        for _ in range(11):
+            self.client.post(reverse('accounts_api:login'), {'username': 'idris_k', 'password': 'wrong'}, format='json')
+        # Another IP address has its own count
+        response = self.client.post(
+            reverse('accounts_api:login'), {'username': 'idris_k', 'password': PASSWORD}, format='json', REMOTE_ADDR='10.0.0.9',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        # The website's HTML login is out of scope and still answers normally
+        response = self.client.post(reverse('accounts:login'), {'username': 'idris_k', 'password': PASSWORD})
+        self.assertEqual(response.status_code, 302)

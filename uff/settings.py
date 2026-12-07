@@ -95,6 +95,9 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.TokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
+    # Used by the token API's login, register, password and delete endpoints (ScopedRateThrottle, scope 'auth').
+    # The default cache is per process, so the limit counts per gunicorn worker. That is fine for now.
+    'DEFAULT_THROTTLE_RATES': {'auth': '10/min'},
 }
 
 # CORS for `flutter run -d chrome`: the Flutter web app runs on localhost or 127.0.0.1 with a random
