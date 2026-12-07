@@ -224,3 +224,46 @@ class HomePageTest(TestCase):
         response = self.home_as(admin)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(Profile.objects.filter(user=admin).exists())
+
+
+class LandingListingsEmptyTest(TestCase):
+    """The market row says so when there is nothing to show, instead of an empty row."""
+
+    EMPTY = 'No listings yet. Growers post here when they harvest.'
+    SCROLL_HINT = 'Hover the row and scroll to walk past the stalls.'
+
+    def add_listing(self, **extra):
+        from marketplace.dates import jakarta_today
+        from marketplace.models import HarvestListing
+
+        grower = User.objects.create_user('ranu', password='tomato-Balcony-42')
+        Profile.objects.create(user=grower, display_name='Ranu', is_grower=True)
+        return HarvestListing.objects.create(**{
+            'owner': grower, 'title': 'Fresh basil', 'description': 'Basil from the balcony.', 'category': 'herbs',
+            'quantity': 6, 'unit': 'bunch', 'price': 12000, 'area': 'Tebet', 'available_from': jakarta_today(), **extra,
+        })
+
+    def test_no_listings_shows_the_message_and_hides_the_scroll_hint(self):
+        response = self.client.get(reverse('main:show_main'))
+        self.assertContains(response, 'Fresh from nearby rooftops')
+        self.assertContains(response, self.EMPTY)
+        self.assertNotContains(response, self.SCROLL_HINT)
+        # The title, the link and the chips stay
+        self.assertContains(response, 'See all listings')
+        self.assertContains(response, 'id="chips"')
+
+    def test_one_listing_shows_it_and_not_the_message(self):
+        self.add_listing()
+        response = self.client.get(reverse('main:show_main'))
+        self.assertContains(response, 'Fresh basil')
+        self.assertContains(response, self.SCROLL_HINT)
+        self.assertNotContains(response, 'No listings yet.')
+
+    def test_chip_with_no_listings_shows_the_message(self):
+        self.add_listing(category='herbs')
+        response = self.client.get(reverse('main:filter_listings'), {'category': 'fruits'})
+        self.assertContains(response, self.EMPTY)
+        self.assertNotContains(response, 'Fresh basil')
+        response = self.client.get(reverse('main:filter_listings'), {'category': 'herbs'})
+        self.assertContains(response, 'Fresh basil')
+        self.assertNotContains(response, 'No listings yet.')

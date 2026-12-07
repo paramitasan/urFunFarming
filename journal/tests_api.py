@@ -4,6 +4,7 @@ import tempfile
 from datetime import date, time, timedelta
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -47,6 +48,8 @@ class JournalApiTestCase(APITestCase):
         shutil.rmtree(TEST_MEDIA, ignore_errors=True)
 
     def setUp(self):
+        # The auth API is rate limited and the cache outlives a test, so every test starts with a clean count
+        cache.clear()
         self.grower = User.objects.create_user('ranu', password='Seedling-Tray-42')
         Profile.objects.create(user=self.grower, display_name='Ranu', is_grower=True)
         self.other_grower = User.objects.create_user('idris', password='Seedling-Tray-42')

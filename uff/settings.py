@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'rest_framework.authtoken',
+    'corsheaders',
     'main',
     'accounts',
     'marketplace',
@@ -58,6 +59,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -93,7 +95,17 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.TokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
+    # Used by the token API's login, register, password and delete endpoints (ScopedRateThrottle, scope 'auth').
+    # The default cache is per process, so the limit counts per gunicorn worker. That is fine for now.
+    'DEFAULT_THROTTLE_RATES': {'auth': '10/min'},
 }
+
+# CORS for `flutter run -d chrome`: the Flutter web app runs on localhost or 127.0.0.1 with a random
+# port, so the browser needs these headers to call the API and load uploaded photos (/media/).
+# Only /api/ and /media/ get them. No credentials: the app sends its token in the Authorization
+# header, so a localhost page can never ride on someone's website login session.
+CORS_URLS_REGEX = r'^/(api|media)/.*$'
+CORS_ALLOWED_ORIGIN_REGEXES = [r'^http://(localhost|127\.0\.0\.1):\d+$']
 
 
 # Database config

@@ -1430,6 +1430,16 @@ textarea:focus-visible {
     color: var(--color-deep);
 }
 
+/* "No listings yet" sits inside the row so the chips can swap it in. The row is normally as wide as its cards;
+   with only the message it takes the page width instead, so the text wraps on small phones */
+.track:has(> .market-hint) {
+    width: auto;
+}
+
+.track > .market-hint {
+    margin-top: 0;
+}
+
 /* If you grow / If you're buying */
 
 .roles {

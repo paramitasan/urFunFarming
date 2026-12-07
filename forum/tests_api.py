@@ -3,6 +3,7 @@ import tempfile
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -38,6 +39,8 @@ def make_forum(author, **extra):
 
 class ForumApiTestCase(APITestCase):
     def setUp(self):
+        # The auth API is rate limited and the cache outlives a test, so every test starts with a clean count
+        cache.clear()
         media = tempfile.mkdtemp()
         override = override_settings(MEDIA_ROOT=media)
         override.enable()

@@ -15,6 +15,8 @@ from weather.testing import patch_bmkg
 
 class MobileMarketplaceTests(MarketplaceCase):
     def setUp(self):
+        # The auth API is rate limited and the cache outlives a test, so every test starts with a clean count
+        cache.clear()
         self.api = APIClient(enforce_csrf_checks=True)
         self.collection = reverse('marketplace_api:listings')
         self.mine = reverse('marketplace_api:mine')
