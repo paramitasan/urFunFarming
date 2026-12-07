@@ -226,12 +226,7 @@ def delete_account(request):
         }
         return render(request, 'accounts/profile.html', context, status=400)
 
-    user = request.user
-    file_names = uploaded_file_names(user)
-    with transaction.atomic():
-        user.delete()
-        # Only once the delete is committed; a rollback would otherwise leave rows pointing at missing files
-        transaction.on_commit(lambda: delete_uploaded_files(file_names))
+    delete_user_and_files(request.user)
 
     # Ends this session and rotates the session key, like the logout view
     logout(request)
@@ -245,6 +240,15 @@ def delete_account(request):
         response = HttpResponseRedirect(reverse('accounts:login'))
     response.delete_cookie('last_login')
     return response
+
+
+def delete_user_and_files(user):
+    # Shared by the website's delete_account and the app's delete_api, so both remove exactly the same things
+    file_names = uploaded_file_names(user)
+    with transaction.atomic():
+        user.delete()
+        # Only once the delete is committed; a rollback would otherwise leave rows pointing at missing files
+        transaction.on_commit(lambda: delete_uploaded_files(file_names))
 
 
 def uploaded_file_names(user):
