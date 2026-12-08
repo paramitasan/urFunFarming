@@ -130,6 +130,57 @@ class JournalListApiTest(JournalApiTestCase):
         self.assertEqual(self.client.get(LIST_URL, {'page': 99}).data['page'], 2)
 
 
+class JournalListFilterApiTest(JournalApiTestCase):
+    # Ticking several stages or health values at once, and the counts next to each box
+    def setUp(self):
+        super().setUp()
+        # Next to the tomato (fruiting, healthy): basil, kale and mint. Okra (vegetative) is Idris's
+        for crop, stage, health in [
+            ('Basil', 'flowering', 'healthy'),
+            ('Kale', 'seedling', 'pest'),
+            ('Mint', 'flowering', 'attention'),
+        ]:
+            planting = Planting.objects.create(crop=crop, garden=self.garden, planting_date=date(2026, 9, 1))
+            JournalEntry.objects.create(
+                planting=planting, date=date(2026, 10, 1), time=time(8, 0),
+                height_cm=10, stage=stage, health=health, observation='Doing fine.',
+            )
+        self.use_token(self.grower)
+
+    def test_two_stages_at_once(self):
+        # The test client sends a list as repeated params: ?stage=seedling&stage=flowering
+        response = self.client.get(LIST_URL, {'stage': ['seedling', 'flowering']})
+        self.assertEqual(response.data['count'], 3)
+
+    def test_two_health_values_at_once(self):
+        response = self.client.get(LIST_URL, {'health': ['healthy', 'pest']})
+        self.assertEqual(response.data['count'], 3)
+
+    def test_bad_value_is_ignored(self):
+        # banana is dropped and flowering still works
+        response = self.client.get(LIST_URL, {'stage': ['flowering', 'banana']})
+        self.assertEqual(response.data['count'], 2)
+
+    def test_counts(self):
+        counts = self.client.get(LIST_URL).data['counts']
+        # Vegetative is 0 because the only vegetative plant is Idris's okra
+        self.assertEqual(counts['stage'], {
+            'seedling': 1, 'vegetative': 0, 'flowering': 2, 'fruiting': 1, 'harvested': 0,
+        })
+        self.assertEqual(counts['health'], {'healthy': 2, 'attention': 1, 'pest': 1})
+
+    def test_ticking_a_stage_keeps_the_counts(self):
+        all_counts = self.client.get(LIST_URL).data['counts']
+        response = self.client.get(LIST_URL, {'stage': 'seedling'})
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['counts'], all_counts)
+
+    def test_search_changes_the_counts(self):
+        counts = self.client.get(LIST_URL, {'q': 'basil'}).data['counts']
+        self.assertEqual(counts['stage']['flowering'], 1)
+        self.assertEqual(counts['health']['healthy'], 1)
+
+
 class MyPlantsApiTest(JournalApiTestCase):
     def test_needs_login(self):
         self.assertEqual(self.client.get(MY_PLANTS_URL).status_code, status.HTTP_401_UNAUTHORIZED)
