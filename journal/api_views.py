@@ -1,5 +1,5 @@
 from django.core.paginator import Paginator
-from django.db.models import Exists, OuterRef
+from django.db.models import Count, Exists, OuterRef
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -29,6 +29,16 @@ def public_journal():
     # True when the plant's journal is public. A plant with no journal row yet counts as private
     return Exists(PlantJournal.objects.filter(planting=OuterRef('pk'), is_public=True))
 
+
+def choice_counts(plants, field, choices):
+    # How many plants have each choice, with 0 for the ones no plant has. One query grouped
+    # by the field; order_by() is cleared so the list's sort doesn't split the groups
+    counts = {value: 0 for value, label in choices}
+    for row in plants.values(field).annotate(n=Count('pk')).order_by():
+        counts[row[field]] = row['n']
+    return counts
+
+
 @api_view(['GET'])
 @permission_classes([IsGrower])
 def journal_list_api(request):
@@ -48,6 +58,14 @@ def journal_list_api(request):
 
     plants = journal_plants(request.user, filters).annotate(is_public=public_journal())
 
+    # The counts use the search and plant filters but not stage and health,
+    # so the numbers next to the boxes don't change when you tick one
+    base = journal_plants(request.user, {'q': filters.get('q'), 'plant': filters.get('plant')})
+    counts = {
+        'stage': choice_counts(base, 'latest_stage', JournalEntry.STAGE_CHOICES),
+        'health': choice_counts(base, 'latest_health', JournalEntry.HEALTH_CHOICES),
+    }
+
     # Bad page numbers are clamped, as on the website
     page = Paginator(plants, PLANTS_PER_PAGE).get_page(request.query_params.get('page'))
 
@@ -60,6 +78,7 @@ def journal_list_api(request):
         'count': page.paginator.count,
         'page': page.number,
         'num_pages': page.paginator.num_pages,
+        'counts': counts,
         'results': JournalListItemSerializer(page.object_list, many=True, context={'request': request}).data,
     })
 
