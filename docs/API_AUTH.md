@@ -26,6 +26,7 @@ Start Django with `python manage.py runserver`. Run `python manage.py migrate` o
 | `GET /api/journal/my-plants/` | grower | none | `200`, all my plants, for the plant picker |
 | `GET /api/journal/plants/<id>/` | no | none | `200`, the plant and its entries (an empty list if the journal is private and not yours), `403` if the garden is private |
 | `POST /api/journal/plants/<id>/visibility/` | owner | `is_public` (`true` or `false`) | `200`, `is_public` and a `message` |
+| `DELETE /api/journal/plants/<id>/entries/` | owner | none | `200`, a `message` and a `detail`. All the plant's entries and their photos are deleted, the plant and its journal setting stay |
 | `POST /api/journal/entries/` | grower | the entry fields | `201`, the entry |
 | `GET /api/journal/entries/<id>/` | no | none | `200`, the entry, `403` if the journal is private and not yours |
 | `PUT /api/journal/entries/<id>/` | owner | the entry fields without `planting`, plus `remove_photos` | `200`, the entry |
