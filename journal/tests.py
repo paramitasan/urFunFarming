@@ -21,6 +21,9 @@ from journal.forms import PHOTO_ERROR, JournalEntryForm, NewEntryForm
 # Uploads made during tests go here, never into the real media/ folder
 TEST_MEDIA = tempfile.mkdtemp()
 
+# The real password hasher is slow on purpose. Test passwords are fake, so a quick one is fine
+FAST_HASHER = ['django.contrib.auth.hashers.MD5PasswordHasher']
+
 
 def make_image(name='photo.png', image_format='PNG'):
     # A tiny real image file, made in memory
@@ -29,7 +32,7 @@ def make_image(name='photo.png', image_format='PNG'):
     return SimpleUploadedFile(name, buffer.getvalue())
 
 
-@override_settings(MEDIA_ROOT=TEST_MEDIA)
+@override_settings(MEDIA_ROOT=TEST_MEDIA, PASSWORD_HASHERS=FAST_HASHER)
 class JournalTestCase(TestCase):
     @classmethod
     def tearDownClass(cls):

@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from accounts.models import Profile
 from gardens.models import Garden, Planting
 from journal.models import EntryPhoto, JournalEntry, PlantJournal
-from journal.tests import make_image
+from journal.tests import FAST_HASHER, make_image
 
 # Photo files made during tests go here, never into the real media/ folder
 TEST_MEDIA = tempfile.mkdtemp()
@@ -40,7 +40,7 @@ def entry_body(planting, **changes):
     return body
 
 
-@override_settings(MEDIA_ROOT=TEST_MEDIA)
+@override_settings(MEDIA_ROOT=TEST_MEDIA, PASSWORD_HASHERS=FAST_HASHER)
 class JournalApiTestCase(APITestCase):
     @classmethod
     def tearDownClass(cls):
@@ -128,6 +128,57 @@ class JournalListApiTest(JournalApiTestCase):
         self.assertEqual(len(page_two['results']), 2)
         # A page number past the end gives the last page, as on the website
         self.assertEqual(self.client.get(LIST_URL, {'page': 99}).data['page'], 2)
+
+
+class JournalListFilterApiTest(JournalApiTestCase):
+    # Ticking several stages or health values at once, and the counts next to each box
+    def setUp(self):
+        super().setUp()
+        # Next to the tomato (fruiting, healthy): basil, kale and mint. Okra (vegetative) is Idris's
+        for crop, stage, health in [
+            ('Basil', 'flowering', 'healthy'),
+            ('Kale', 'seedling', 'pest'),
+            ('Mint', 'flowering', 'attention'),
+        ]:
+            planting = Planting.objects.create(crop=crop, garden=self.garden, planting_date=date(2026, 9, 1))
+            JournalEntry.objects.create(
+                planting=planting, date=date(2026, 10, 1), time=time(8, 0),
+                height_cm=10, stage=stage, health=health, observation='Doing fine.',
+            )
+        self.use_token(self.grower)
+
+    def test_two_stages_at_once(self):
+        # The test client sends a list as repeated params: ?stage=seedling&stage=flowering
+        response = self.client.get(LIST_URL, {'stage': ['seedling', 'flowering']})
+        self.assertEqual(response.data['count'], 3)
+
+    def test_two_health_values_at_once(self):
+        response = self.client.get(LIST_URL, {'health': ['healthy', 'pest']})
+        self.assertEqual(response.data['count'], 3)
+
+    def test_bad_value_is_ignored(self):
+        # banana is dropped and flowering still works
+        response = self.client.get(LIST_URL, {'stage': ['flowering', 'banana']})
+        self.assertEqual(response.data['count'], 2)
+
+    def test_counts(self):
+        counts = self.client.get(LIST_URL).data['counts']
+        # Vegetative is 0 because the only vegetative plant is Idris's okra
+        self.assertEqual(counts['stage'], {
+            'seedling': 1, 'vegetative': 0, 'flowering': 2, 'fruiting': 1, 'harvested': 0,
+        })
+        self.assertEqual(counts['health'], {'healthy': 2, 'attention': 1, 'pest': 1})
+
+    def test_ticking_a_stage_keeps_the_counts(self):
+        all_counts = self.client.get(LIST_URL).data['counts']
+        response = self.client.get(LIST_URL, {'stage': 'seedling'})
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['counts'], all_counts)
+
+    def test_search_changes_the_counts(self):
+        counts = self.client.get(LIST_URL, {'q': 'basil'}).data['counts']
+        self.assertEqual(counts['stage']['flowering'], 1)
+        self.assertEqual(counts['health']['healthy'], 1)
 
 
 class MyPlantsApiTest(JournalApiTestCase):
@@ -289,6 +340,47 @@ class VisibilityApiTest(JournalApiTestCase):
         self.use_token(self.grower)
         response = self.client.post(self.url(self.tomato), {'is_public': 'yes'}, format='json')
         self.assertEqual(response.data, {'errors': {'is_public': ['Send true or false.']}})
+
+
+class PlantEntriesDeleteApiTest(JournalApiTestCase):
+    def url(self, planting_id):
+        return reverse('journal_api:plant_entries_delete', args=[planting_id])
+
+    def test_needs_login(self):
+        self.assertEqual(self.client.delete(self.url(self.tomato.pk)).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.tomato.journal_entries.count(), 2)
+
+    def test_only_the_owner(self):
+        self.use_token(self.other_grower)
+        response = self.client.delete(self.url(self.tomato.pk))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data['detail'], 'You can only change your own plants.')
+        self.assertEqual(self.tomato.journal_entries.count(), 2)
+
+    def test_unknown_plant_gives_404(self):
+        self.use_token(self.grower)
+        self.assertEqual(self.client.delete(self.url(99999)).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_deletes_entries_and_photos_but_keeps_the_plant(self):
+        upload = EntryPhoto.objects.create(entry=self.latest, image=make_image())
+        path = upload.image.path
+        EntryPhoto.objects.create(entry=self.first, url='https://example.com/tomato.jpg')
+        self.use_token(self.grower)
+
+        response = self.client.delete(self.url(self.tomato.pk))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {
+            'message': 'Entries deleted',
+            'detail': "Cherry Tomato's entries were removed. The plant stays in My gardens.",
+        })
+        # The entries, their photos and the uploaded file are gone
+        self.assertEqual(self.tomato.journal_entries.count(), 0)
+        self.assertFalse(EntryPhoto.objects.filter(entry__planting=self.tomato).exists())
+        self.assertFalse(os.path.exists(path))
+        # The plant and its journal setting stay, and Idris's okra is untouched
+        self.assertTrue(Planting.objects.filter(pk=self.tomato.pk).exists())
+        self.assertTrue(PlantJournal.objects.filter(planting=self.tomato).exists())
+        self.assertEqual(self.okra.journal_entries.count(), 1)
 
 
 class EntryEditDeleteApiTest(JournalApiTestCase):

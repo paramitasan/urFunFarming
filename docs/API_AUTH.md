@@ -22,10 +22,11 @@ Start Django with `python manage.py runserver`. Run `python manage.py migrate` o
 | `GET /api/auth/me/` | token | none | `200`, the user fields |
 | `GET /api/forum/` | no | `?q= &topic= &show= &sort= &page=` | `200`, a page of posts |
 | `GET /api/forum/<id>/` | yes | `?sort=best\|oldest\|newest` | `200`, the post with its replies |
-| `GET /api/journal/` | grower | `?q= &plant= &stage= &health= &sort= &page=` | `200`, a page of my plants, each with its latest entry |
+| `GET /api/journal/` | grower | `?q= &plant= &stage= &health= &sort= &page=`. `stage` and `health` can be repeated, like `?stage=seedling&stage=flowering` | `200`, a page of my plants, each with its latest entry, plus `counts` (see below) |
 | `GET /api/journal/my-plants/` | grower | none | `200`, all my plants, for the plant picker |
 | `GET /api/journal/plants/<id>/` | no | none | `200`, the plant and its entries (an empty list if the journal is private and not yours), `403` if the garden is private |
 | `POST /api/journal/plants/<id>/visibility/` | owner | `is_public` (`true` or `false`) | `200`, `is_public` and a `message` |
+| `DELETE /api/journal/plants/<id>/entries/` | owner | none | `200`, a `message` and a `detail`. All the plant's entries and their photos are deleted, the plant and its journal setting stay |
 | `POST /api/journal/entries/` | grower | the entry fields | `201`, the entry |
 | `GET /api/journal/entries/<id>/` | no | none | `200`, the entry, `403` if the journal is private and not yours |
 | `PUT /api/journal/entries/<id>/` | owner | the entry fields without `planting`, plus `remove_photos` | `200`, the entry |
@@ -36,6 +37,8 @@ The **user fields** are `username`, `display_name`, `is_grower`, `is_buyer` and 
 Register follows the same rules as the website's sign-up form, so at least one of `is_grower` and `is_buyer` must be true. Registering does not log you in. Call login next.
 
 **Journal entries** use the same rules and messages as the website's entry form. The entry fields are `planting` (an id from `my-plants`), `date` (`YYYY-MM-DD`, not in the future and not before the planting date), `time` (`HH:MM`), `height_cm` (a number), `stage` (`seedling`, `vegetative`, `flowering`, `fruiting` or `harvested`), `health` (`healthy`, `attention` or `pest`), `observation` and `photo_urls`, a list of up to 5 photo links. The app can't upload photo files, only links. `PUT` needs every field again, and `remove_photos` is a list of photo ids to delete. Each entry comes back with `stage_label` and `health_label` (the names to show, like "Needs attention") and `photos`, a list of `{"id", "src"}` where `src` is a full address. Errors about photos are all under `photo_urls`.
+
+**The journal list** keeps plants whose latest entry has any of the ticked stages and any of the ticked health values. A value that isn't one of the choices is ignored. `counts` is `{"stage": {"seedling": 2, "vegetative": 0, ...}, "health": {"healthy": 4, ...}}`, the number of my plants per stage and health with every choice listed, 0 included. It uses `q` and `plant` but not `stage` and `health`, so the numbers stay the same when you tick a box.
 
 **Errors.** A form error comes back as `400` with the message under its field name. An error that isn't about one field, such as a wrong password or no role picked, is under `__all__`:
 
