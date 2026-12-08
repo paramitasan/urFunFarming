@@ -75,12 +75,19 @@ def journal_plants(user, filters):
         notes = JournalEntry.objects.filter(planting=OuterRef('pk'), observation__icontains=query)
         plants = plants.filter(Q(name__icontains=query) | Q(crop__icontains=query) | Exists(notes))
 
-    # Stage and health are checked on each plant's latest entry
-    if filters.get('stage'):
-        plants = plants.filter(latest_stage=filters['stage'])
+    # Stage and health are checked on each plant's latest entry. The website sends one value
+    # and the API can send a list, so one value is turned into a list of one
+    stages = filters.get('stage')
+    if stages:
+        if isinstance(stages, str):
+            stages = [stages]
+        plants = plants.filter(latest_stage__in=stages)
 
-    if filters.get('health'):
-        plants = plants.filter(latest_health=filters['health'])
+    healths = filters.get('health')
+    if healths:
+        if isinstance(healths, str):
+            healths = [healths]
+        plants = plants.filter(latest_health__in=healths)
 
     sort = filters.get('sort') or 'recent'
     order = {
