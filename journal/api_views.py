@@ -32,9 +32,20 @@ def public_journal():
 @api_view(['GET'])
 @permission_classes([IsGrower])
 def journal_list_api(request):
-    # Same filters as the website list; a bad value (not one of the choices) is ignored
-    form = JournalFilterForm(request.user, request.query_params)
-    filters = form.cleaned_data if form.is_valid() else {}
+    # q, plant and sort go through the website's filter form. Stage and health are left out,
+    # because the phone can tick several of each and the form only keeps one
+    params = request.query_params.copy()
+    params.pop('stage', None)
+    params.pop('health', None)
+    form = JournalFilterForm(request.user, params)
+    filters = dict(form.cleaned_data) if form.is_valid() else {}
+
+    # Every ticked value that is one of the choices; a bad value is ignored
+    stage_values = [value for value, label in JournalEntry.STAGE_CHOICES]
+    health_values = [value for value, label in JournalEntry.HEALTH_CHOICES]
+    filters['stage'] = [stage for stage in request.query_params.getlist('stage') if stage in stage_values]
+    filters['health'] = [health for health in request.query_params.getlist('health') if health in health_values]
+
     plants = journal_plants(request.user, filters).annotate(is_public=public_journal())
 
     # Bad page numbers are clamped, as on the website
