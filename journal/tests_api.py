@@ -342,6 +342,47 @@ class VisibilityApiTest(JournalApiTestCase):
         self.assertEqual(response.data, {'errors': {'is_public': ['Send true or false.']}})
 
 
+class PlantEntriesDeleteApiTest(JournalApiTestCase):
+    def url(self, planting_id):
+        return reverse('journal_api:plant_entries_delete', args=[planting_id])
+
+    def test_needs_login(self):
+        self.assertEqual(self.client.delete(self.url(self.tomato.pk)).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(self.tomato.journal_entries.count(), 2)
+
+    def test_only_the_owner(self):
+        self.use_token(self.other_grower)
+        response = self.client.delete(self.url(self.tomato.pk))
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data['detail'], 'You can only change your own plants.')
+        self.assertEqual(self.tomato.journal_entries.count(), 2)
+
+    def test_unknown_plant_gives_404(self):
+        self.use_token(self.grower)
+        self.assertEqual(self.client.delete(self.url(99999)).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_deletes_entries_and_photos_but_keeps_the_plant(self):
+        upload = EntryPhoto.objects.create(entry=self.latest, image=make_image())
+        path = upload.image.path
+        EntryPhoto.objects.create(entry=self.first, url='https://example.com/tomato.jpg')
+        self.use_token(self.grower)
+
+        response = self.client.delete(self.url(self.tomato.pk))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {
+            'message': 'Entries deleted',
+            'detail': "Cherry Tomato's entries were removed. The plant stays in My gardens.",
+        })
+        # The entries, their photos and the uploaded file are gone
+        self.assertEqual(self.tomato.journal_entries.count(), 0)
+        self.assertFalse(EntryPhoto.objects.filter(entry__planting=self.tomato).exists())
+        self.assertFalse(os.path.exists(path))
+        # The plant and its journal setting stay, and Idris's okra is untouched
+        self.assertTrue(Planting.objects.filter(pk=self.tomato.pk).exists())
+        self.assertTrue(PlantJournal.objects.filter(planting=self.tomato).exists())
+        self.assertEqual(self.okra.journal_entries.count(), 1)
+
+
 class EntryEditDeleteApiTest(JournalApiTestCase):
     def test_needs_login_and_ownership(self):
         url = entry_url(self.latest)
