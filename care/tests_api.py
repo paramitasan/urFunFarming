@@ -304,6 +304,15 @@ class CareSettingsApiTest(CareApiTestCase):
         self.assertEqual((saved.max_rain_mm, saved.max_temp_c, saved.max_wind_kmh),
                          (Decimal('1'), Decimal('30.5'), Decimal('10')))
 
+    def test_the_defaults_come_along_so_the_app_can_reset(self):
+        self.use_token(self.grower)
+        response = self.client.get(SETTINGS_URL)
+        self.assertEqual(response.data['defaults'],
+                         {'max_rain_mm': 2.0, 'max_temp_c': 32.0, 'max_wind_kmh': 15.0})
+        # Changing the limits must not change what reset would put back
+        self.client.put(SETTINGS_URL, {'max_rain_mm': '1', 'max_temp_c': '20', 'max_wind_kmh': '5'})
+        self.assertEqual(self.client.get(SETTINGS_URL).data['defaults']['max_temp_c'], 32.0)
+
     def test_a_limit_over_the_maximum_is_refused(self):
         self.use_token(self.grower)
         body = {'max_rain_mm': 1, 'max_temp_c': 60, 'max_wind_kmh': 10}

@@ -13,12 +13,12 @@ from care.forms import CareSettingsForm, CareTaskForm, StatusForm, TaskFilterFor
 from care.models import CareSettings, CareTask
 from care.permissions import IsTaskOwnerOrReadOnly
 from care.planning import best_times, today_card
-from care.serializers import CareSettingsSerializer, CareTaskSerializer, PlantingSerializer
+from care.serializers import (
+    SETTINGS_FIELDS, CareSettingsSerializer, CareTaskSerializer, PlantingSerializer)
 from weather.services import forecast_for_user, mark_good
 
 TASKS_PER_PAGE = 10
 TASK_FIELDS = ('activity', 'planting', 'title', 'target_date', 'target_time', 'notes', 'status')
-SETTINGS_FIELDS = ('max_rain_mm', 'max_temp_c', 'max_wind_kmh')
 
 
 def owned_task(request, pk):

@@ -4,6 +4,8 @@ from care.forms import PlantingChoiceField
 from care.models import CareSettings, CareTask
 from gardens.models import Planting
 
+SETTINGS_FIELDS = ('max_rain_mm', 'max_temp_c', 'max_wind_kmh')
+
 # The website's dropdown field, borrowed for its label text so app and website read the same
 PLANTING_FIELD = PlantingChoiceField(queryset=Planting.objects.none())
 
@@ -46,8 +48,14 @@ class CareSettingsSerializer(serializers.ModelSerializer):
     max_rain_mm = serializers.DecimalField(max_digits=4, decimal_places=1, coerce_to_string=False, read_only=True)
     max_temp_c = serializers.DecimalField(max_digits=4, decimal_places=1, coerce_to_string=False, read_only=True)
     max_wind_kmh = serializers.DecimalField(max_digits=4, decimal_places=1, coerce_to_string=False, read_only=True)
+    defaults = serializers.SerializerMethodField()
 
     class Meta:
         model = CareSettings
-        fields = ('max_rain_mm', 'max_temp_c', 'max_wind_kmh', 'updated_at')
+        fields = ('max_rain_mm', 'max_temp_c', 'max_wind_kmh', 'defaults', 'updated_at')
         read_only_fields = fields
+
+    def get_defaults(self, care_settings):
+        # What "Reset to defaults" fills in, read off the model so the app and
+        # the website's reset button can never drift apart
+        return {name: float(CareSettings._meta.get_field(name).default) for name in SETTINGS_FIELDS}
