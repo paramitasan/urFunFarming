@@ -11,7 +11,7 @@ from accounts.permissions import IsGrower, check_object_permissions
 from accounts.api_views import NOT_AN_OBJECT
 from accounts.views import form_errors
 from journal.forms import MAX_PHOTOS, JournalEntryForm,JournalFilterForm
-from journal.models import JournalEntry, PlantJournal
+from journal.models import EntryPhoto, JournalEntry, PlantJournal
 from journal.permissions import IsEntryOwnerOrReadOnly, IsPlantingOwnerOrReadOnly
 from journal.serializers import (
     JournalEntrySerializer, JournalListItemSerializer, PlantDetailSerializer, PlantingSerializer,
@@ -217,6 +217,22 @@ def plant_visibility_api(request, planting_id):
     # Same words as the website's toast, so the app can show them in a SnackBar
     state = 'public' if is_public else 'private'
     return Response({'is_public': journal.is_public, 'message': f'{planting.display_name} is now {state}'})
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated, IsPlantingOwnerOrReadOnly])
+def plant_entries_delete_api(request, planting_id):
+    planting = get_object_or_404(Planting.objects.select_related('garden'), pk=planting_id)
+    # Function views must run the owner check themselves: 403 if this isn't your plant
+    check_object_permissions(request, planting)
+
+    # Same as the website: only the entries and their photos go, the plant and its journal stay
+    delete_photos(EntryPhoto.objects.filter(entry__planting=planting))
+    planting.journal_entries.all().delete()
+    return Response({
+        'message': 'Entries deleted',
+        'detail': f"{planting.display_name}'s entries were removed. The plant stays in My gardens.",
+    })
 
 
 @api_view(['POST'])
