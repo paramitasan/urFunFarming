@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from accounts.models import Profile
 from gardens.models import Garden, Planting
 from journal.models import EntryPhoto, JournalEntry, PlantJournal
-from journal.tests import make_image
+from journal.tests import FAST_HASHER, make_image
 
 # Photo files made during tests go here, never into the real media/ folder
 TEST_MEDIA = tempfile.mkdtemp()
@@ -40,7 +40,7 @@ def entry_body(planting, **changes):
     return body
 
 
-@override_settings(MEDIA_ROOT=TEST_MEDIA)
+@override_settings(MEDIA_ROOT=TEST_MEDIA, PASSWORD_HASHERS=FAST_HASHER)
 class JournalApiTestCase(APITestCase):
     @classmethod
     def tearDownClass(cls):
