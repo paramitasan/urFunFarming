@@ -156,6 +156,7 @@ class JournalFilterForm(forms.Form):
         ('recent', 'Recently updated'),
         ('oldest', 'Oldest update'),
         ('name', 'Plant name A to Z'),
+        ('name_desc', 'Plant name Z to A'),
         ('tallest', 'Tallest first'),
     ]
 

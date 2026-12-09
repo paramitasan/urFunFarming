@@ -92,6 +92,7 @@ def journal_plants(user, filters):
     sort = filters.get('sort') or 'recent'
     order = {
         'name': (Lower(Coalesce(NullIf('name', Value('')), 'crop')), 'pk'),
+        'name_desc': (Lower(Coalesce(NullIf('name', Value('')), 'crop')).desc(), '-pk'),
         'tallest': ('-latest_height', 'pk'),
         'oldest': ('latest_date', 'latest_time', 'latest_id'),
     }.get(sort, ('-latest_date', '-latest_time', '-latest_id'))
