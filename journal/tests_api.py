@@ -292,7 +292,7 @@ class EntryCreateApiTest(JournalApiTestCase):
         tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
         cases = [
             (entry_body(self.tomato, date=tomorrow), 'date', "The date can't be in the future."),
-            (entry_body(self.tomato, date='2026-09-01'), 'date', "The date can't be before this plant was planted (5 Sep 2026)."),
+            (entry_body(self.tomato, date='2026-09-01'), 'date', "This entry can't be before the latest entry (24 Oct 2026, 07:30)."),
             (entry_body(self.tomato, observation='  '), 'observation', 'Please write what you noticed.'),
             (entry_body(self.okra), 'planting', 'Select a valid choice. That choice is not one of the available choices.'),
         ]
@@ -301,6 +301,13 @@ class EntryCreateApiTest(JournalApiTestCase):
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertEqual(response.data['errors'][field], [message])
         self.assertEqual(JournalEntry.objects.count(), 3)   # nothing was saved
+
+    def test_first_entry_can_be_before_the_planting_date(self):
+        # The chili was planted on 1 Oct 2026 and has no entries yet
+        self.use_token(self.grower)
+        response = self.client.post(CREATE_URL, entry_body(self.chili, date='2026-09-20'), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['date'], '2026-09-20')
 
     def test_photo_link_errors_come_under_photo_urls(self):
         self.use_token(self.grower)
@@ -462,6 +469,30 @@ class EntryEditDeleteApiTest(JournalApiTestCase):
         self.assertEqual(response.data['stage_label'], 'Harvested')
         self.latest.refresh_from_db()
         self.assertEqual((self.latest.planting, self.latest.height_cm), (self.tomato, 100.5))
+
+    def test_edit_cannot_move_past_its_neighbours(self):
+        # The tomato has two entries: 12 Sep 2026 07:00 and 24 Oct 2026 07:30
+        self.use_token(self.grower)
+        cases = [
+            (self.first, '2026-10-24', '07:31', "This entry can't be after the entry after it (24 Oct 2026, 07:30)."),
+            (self.latest, '2026-09-12', '06:59', "This entry can't be before the entry before it (12 Sep 2026, 07:00)."),
+        ]
+        for entry, new_date, new_time, message in cases:
+            body = entry_body(self.tomato, date=new_date, time=new_time)
+            response = self.client.put(entry_url(entry), body, format='json')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(response.data['errors']['date'], [message])
+        self.first.refresh_from_db()   # not saved
+        self.assertEqual(self.first.date, date(2026, 9, 12))
+
+    def test_first_entry_can_be_edited_earlier(self):
+        # No entry before it, so even before the planting date (5 Sep) is fine
+        self.use_token(self.grower)
+        body = entry_body(self.tomato, date='2026-09-01', time='06:00')
+        response = self.client.put(entry_url(self.first), body, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.first.refresh_from_db()
+        self.assertEqual(self.first.date, date(2026, 9, 1))
 
     def test_put_needs_the_whole_entry(self):
         self.use_token(self.grower)
