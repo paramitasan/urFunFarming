@@ -180,6 +180,11 @@ class JournalListFilterApiTest(JournalApiTestCase):
         self.assertEqual(counts['stage']['flowering'], 1)
         self.assertEqual(counts['health']['healthy'], 1)
 
+    def test_sort_by_name_z_to_a(self):
+        response = self.client.get(LIST_URL, {'sort': 'name_desc'})
+        names = [plant['display_name'] for plant in response.data['results']]
+        self.assertEqual(names, ['Mint', 'Kale', 'Cherry Tomato', 'Basil'])
+
 
 class MyPlantsApiTest(JournalApiTestCase):
     def test_needs_login(self):
