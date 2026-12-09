@@ -292,7 +292,7 @@ class EntryCreateApiTest(JournalApiTestCase):
         tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
         cases = [
             (entry_body(self.tomato, date=tomorrow), 'date', "The date can't be in the future."),
-            (entry_body(self.tomato, date='2026-09-01'), 'date', "The date can't be before this plant was planted (5 Sep 2026)."),
+            (entry_body(self.tomato, date='2026-09-01'), 'date', "This entry can't be before the latest entry (24 Oct 2026, 07:30)."),
             (entry_body(self.tomato, observation='  '), 'observation', 'Please write what you noticed.'),
             (entry_body(self.okra), 'planting', 'Select a valid choice. That choice is not one of the available choices.'),
         ]

@@ -281,14 +281,14 @@ class EntryFormTest(JournalTestCase):
         self.assertFalse(form.is_valid())
         self.assertEqual(form.errors['date'], ["The date can't be in the future."])
 
-    def test_date_before_planting_is_rejected(self):
-        # The tomato was planted on 5 Sep 2026
-        form = self.make_form(date='2026-09-04')
+    def test_new_entry_before_the_latest_is_rejected(self):
+        # The tomato's latest entry is 24 Oct 2026 at 07:30, so a minute earlier is too early
+        form = self.make_form(date='2026-10-24', time='07:29')
         self.assertFalse(form.is_valid())
-        self.assertEqual(form.errors['date'], ["The date can't be before this plant was planted (5 Sep 2026)."])
+        self.assertEqual(form.errors['date'], ["This entry can't be before the latest entry (24 Oct 2026, 07:30)."])
 
-    def test_planting_day_and_today_are_both_allowed(self):
-        self.assertTrue(self.make_form(date='2026-09-05').is_valid())
+    def test_same_time_as_latest_and_today_are_both_allowed(self):
+        self.assertTrue(self.make_form(date='2026-10-24', time='07:30').is_valid())
         self.assertTrue(self.make_form(date=timezone.localdate().isoformat()).is_valid())
 
     def test_plant_and_edit_versions_check_the_date_too(self):

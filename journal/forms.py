@@ -1,5 +1,6 @@
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.html import strip_tags
 
@@ -10,6 +11,11 @@ MAX_PHOTOS = 5
 MAX_PHOTO_SIZE = 5 * 1024 * 1024  # 5 MB
 PHOTO_FORMATS = ('JPEG', 'PNG', 'WEBP')
 PHOTO_ERROR = 'Use a JPG, PNG or WEBP under 5 MB.'
+
+
+def when(entry):
+    # An entry's date and time for error messages, like "5 Dec 2026, 07:15"
+    return f'{entry.date.day} {entry.date:%b %Y}, {entry.time:%H:%M}'
 
 
 class MultipleFileInput(forms.ClearableFileInput):
@@ -89,7 +95,7 @@ class JournalEntryForm(forms.ModelForm):
             self.fields['remove_photos'].queryset = self.instance.photos.all()
             self.kept_photos = self.instance.photos.count()
 
-        # The date picker stops at today; clean() checks it again along with the planting date
+        # The date picker stops at today; clean() checks it again along with the other entries
         self.fields['date'].widget.attrs['max'] = timezone.localdate().isoformat()
 
     def clean_observation(self):
@@ -116,21 +122,53 @@ class JournalEntryForm(forms.ModelForm):
         return cleaned_data
 
     def check_date(self, cleaned_data):
-        # An entry can't be from the future or from before the plant was planted, so a typo
-        # like 2027 can't become the "latest" entry and sit at the top of the list for good
+        # An entry can't be from the future, so a typo like 2027 can't become the "latest"
+        # entry and sit at the top of the list for good
         entry_date = cleaned_data.get('date')
+        entry_time = cleaned_data.get('time')
         if not entry_date:
             return
         if entry_date > timezone.localdate():
             self.add_error('date', "The date can't be in the future.")
             return
+        if not entry_time:
+            return
+
         # The general form picks the plant; the plant and edit versions already have it
         planting = cleaned_data.get('planting')
         if planting is None and self.instance.planting_id:
             planting = self.instance.planting
-        if planting is not None and entry_date < planting.planting_date:
-            planted = planting.planting_date
-            self.add_error('date', f"The date can't be before this plant was planted ({planted.day} {planted:%b %Y}).")
+        if planting is None:
+            return
+        entries = planting.journal_entries.all()   # newest first
+
+        if not self.instance.pk:
+            # A new entry goes at the end, so it can't be earlier than the latest one.
+            # The first entry of a plant can have any past date
+            latest = entries.first()
+            if latest and (entry_date, entry_time) < (latest.date, latest.time):
+                self.add_error('date', f"This entry can't be before the latest entry ({when(latest)}).")
+            return
+
+        # Editing: the entry stays between its neighbours, so the order never changes.
+        # The instance still has the saved date and time here
+        old = self.instance
+        before = (
+            Q(date__lt=old.date)
+            | Q(date=old.date, time__lt=old.time)
+            | Q(date=old.date, time=old.time, pk__lt=old.pk)
+        )
+        after = (
+            Q(date__gt=old.date)
+            | Q(date=old.date, time__gt=old.time)
+            | Q(date=old.date, time=old.time, pk__gt=old.pk)
+        )
+        previous = entries.filter(before).first()   # the closest older entry
+        following = entries.filter(after).last()    # the closest newer entry
+        if previous and (entry_date, entry_time) < (previous.date, previous.time):
+            self.add_error('date', f"This entry can't be before the entry before it ({when(previous)}).")
+        elif following and (entry_date, entry_time) > (following.date, following.time):
+            self.add_error('date', f"This entry can't be after the entry after it ({when(following)}).")
 
     def photo_urls(self):
         # The photo links that were filled in, in order, skipping empty ones
