@@ -31,6 +31,16 @@ Start Django with `python manage.py runserver`. Run `python manage.py migrate` o
 | `GET /api/journal/entries/<id>/` | no | none | `200`, the entry, `403` if the journal is private and not yours |
 | `PUT /api/journal/entries/<id>/` | owner | the entry fields without `planting`, plus `remove_photos` | `200`, the entry |
 | `DELETE /api/journal/entries/<id>/` | owner | none | `204`, no body. Its photos are deleted too |
+| `GET /api/care/tasks/` | grower | `?status= &sort= &page=` | `200`, a page of my tasks with the status totals |
+| `POST /api/care/tasks/` | grower | the task fields | `201`, the task |
+| `GET /api/care/tasks/<id>/` | grower, owner | none | `200`, the task |
+| `PUT /api/care/tasks/<id>/` | grower, owner | the task fields | `200`, the task |
+| `DELETE /api/care/tasks/<id>/` | grower, owner | none | `204`, no body |
+| `POST /api/care/tasks/<id>/status/` | grower, owner | `status` | `200`, the task |
+| `GET /api/care/my-plantings/` | grower | none | `200`, all my plantings, for the planting picker |
+| `GET /api/care/settings/` | grower | none | `200`, my three weather limits |
+| `PUT /api/care/settings/` | grower | `max_rain_mm`, `max_temp_c`, `max_wind_kmh` | `200`, the limits |
+| `GET /api/care/weather/` | grower | none | `200`, today's hours, the next days and the best times |
 
 The **user fields** are `username`, `display_name`, `is_grower`, `is_buyer` and `last_login`. `last_login` is an ISO date, or `null` if the account has never logged in.
 
@@ -41,6 +51,12 @@ Register follows the same rules as the website's sign-up form, so at least one o
 **Photo uploads.** To send photo files from the phone, use `multipart/form-data` instead of JSON, with one `photos` part per file (JPG, PNG or WEBP, up to 5 MB each). In multipart, send `photo_urls` and `remove_photos` the same way, one field per item with the same name repeated. An entry can have at most 5 photos in total, counting uploads, links and the photos it already has. JSON still works the same, for links only. Errors about photos, files included, are all under `photo_urls`.
 
 **The journal list** keeps plants whose latest entry has any of the ticked stages and any of the ticked health values. A value that isn't one of the choices is ignored. `counts` is `{"stage": {"seedling": 2, "vegetative": 0, ...}, "health": {"healthy": 4, ...}}`, the number of my plants per stage and health with every choice listed, 0 included. It uses `q` and `plant` but not `stage` and `health`, so the numbers stay the same when you tick a box.
+
+**Care tasks** use the same rules and messages as the website's task form. The task fields are `planting` (an id from `my-plantings/`), `activity` (`water`, `fertilize`, `prune`, `check_ph`, `harvest` or `other`), `title`, `target_date` (`YYYY-MM-DD`), `target_time` (`HH:MM`, or left out for a task without a time), `notes` and `status` (`todo`, `in_progress` or `completed`). A blank or missing title becomes the activity and the plant, like "Water Cherry tomato". `status` can be left out as well: a new task starts as "To do" and a `PUT` keeps the status the task already has. `PUT` needs every other field again. Each task comes back with `activity_label`, `status_label` and `planting_label`, the last one being the text the website's planting dropdown shows. `target_time` is `null` when no time is set. `notes` is `""` when it is empty, never `null`. Someone else's task is a `404`, as on the website, so the API never tells you whether it exists.
+
+**The task list** takes `status` (`todo`, `in_progress`, `completed` or `all`, default `todo`) and `sort` (`soonest`, `latest`, `plant` or `newest`, default `soonest`). An unknown value falls back to the default. Its `totals` count all of my tasks per status, not only the ones left after filtering, so the app can label its tabs.
+
+**The limits and the weather.** `GET /api/care/settings/` writes the row with the default limits the first time a grower reads it, the same way opening a Plant care page does. The three limits come back as numbers, so the app can compare them with its own readings, and `defaults` carries the three numbers that "Reset to defaults" puts back, read off the model so the app and the website's reset button cannot drift apart. `GET /api/care/weather/` carries `location_name`, the village from the grower's profile, and `fetched_at`, when BMKG was last read, the two the website's card names above the hours. It answers `200` even when BMKG is silent: then `available` is `false`, `error` holds the reason, `fetched_at` is `null` and `today.slots`, `later` and `best_times` are empty. Every forecast hour carries `good`, true when that hour is within all three limits, and a `kind` of `sun`, `moon`, `cloud` or `rain`, the four icons the website uses.
 
 **Errors.** A form error comes back as `400` with the message under its field name. An error that isn't about one field, such as a wrong password or no role picked, is under `__all__`:
 

@@ -33,6 +33,7 @@ urlpatterns = [
     path('api/marketplace/', include('marketplace.api_urls')),
     path('api/forum/', include('forum.api_urls')),
     path('api/journal/', include('journal.api_urls')),
+    path('api/care/', include('care.api_urls')),
 ]
 
 # Uploaded photos, served by Django with or without DEBUG (see serve_media)
