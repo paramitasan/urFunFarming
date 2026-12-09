@@ -1,10 +1,11 @@
-from django.urls import path
+from django.urls import include, path
 
 from gardens import views
 
 app_name = 'gardens'
 
 urlpatterns = [
+    path('api/', include('gardens.api_urls')),
     path('explore/', views.explore, name='explore'),
     path('explore/<int:pk>/', views.public_detail, name='public_detail'),
     path('mine/', views.my_gardens, name='mine'),
