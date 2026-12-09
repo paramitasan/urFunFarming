@@ -326,6 +326,18 @@ class EntryCreateApiTest(JournalApiTestCase):
         upload = EntryPhoto.objects.get(entry_id=response.data['id'], url='')
         self.assertTrue(os.path.exists(upload.image.path))
 
+    @override_settings(SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https'))
+    def test_uploaded_photo_link_is_https_behind_the_proxy(self):
+        # Same setting as on PWS: the proxy's header says the phone used https (on port 443,
+        # the normal https port, so the link has no port in it)
+        self.use_token(self.grower)
+        body = entry_body(self.chili, photos=[make_image()])
+        response = self.client.post(
+            CREATE_URL, body, format='multipart', HTTP_X_FORWARDED_PROTO='https', SERVER_PORT='443',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data['photos'][0]['src'].startswith('https://testserver/media/'))
+
     def test_bad_photo_files_give_400(self):
         self.use_token(self.grower)
         # A real PNG with zeros after it, so it's still a PNG but over 5 MB

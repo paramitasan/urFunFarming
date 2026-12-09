@@ -199,6 +199,10 @@ LOGIN_REDIRECT_URL = '/home/'
 # PWS serves HTTPS through a proxy, so Django needs to trust that origin for POST forms
 CSRF_TRUSTED_ORIGINS = ['https://paramita-santoso-urfunfarming.pws.cs.ui.ac.id']
 
+if PRODUCTION:
+    # PWS's proxy talks https to the phone, so trust its header and build https photo links
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 # Secure cookies only in production, never while DEBUG is on
 SECURE_COOKIES = os.getenv('SECURE_COOKIES', str(PRODUCTION)).lower() == 'true' and not DEBUG
 SESSION_COOKIE_SECURE = SECURE_COOKIES
