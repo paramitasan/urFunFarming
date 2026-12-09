@@ -252,7 +252,7 @@ def entry_create_api(request):
         return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
 
     # The website's form, so the rules and messages are the same: only your own plants,
-    # no future dates, not before the planting date, at most 5 photos, and the same photo file
+    # no future dates, not before the latest entry, at most 5 photos, and the same photo file
     # checks. request.FILES has the uploaded photos, and it's empty for a JSON body
     form = JournalEntryForm(request.user, data=data, files=request.FILES)
     if not form.is_valid():
