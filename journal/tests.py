@@ -302,6 +302,42 @@ class EntryFormTest(JournalTestCase):
         self.assertFalse(edit_form.is_valid())
         self.assertIn('date', edit_form.errors)
 
+    def edit_form(self, entry, **changes):
+        # The edit page's form: no plant dropdown, the plant comes from the entry
+        form = JournalEntryForm(self.grower, self.entry_data(**changes), instance=entry)
+        del form.fields['planting']
+        return form
+
+    def test_first_entry_can_be_before_the_planting_date(self):
+        # The chili was planted on 1 Oct 2026 and has no entries yet
+        data = {**self.entry_data(date='2026-09-20'), 'planting': self.chili.pk, 'visibility': 'private'}
+        self.assertTrue(NewEntryForm(self.grower, data).is_valid())
+
+    def test_edit_cannot_move_before_the_entry_before_it(self):
+        # The second entry sits between 12 Sep 07:00 and 24 Oct 07:30
+        form = self.edit_form(self.second, date='2026-09-12', time='06:59')
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors['date'], ["This entry can't be before the entry before it (12 Sep 2026, 07:00)."])
+
+    def test_edit_cannot_move_after_the_entry_after_it(self):
+        form = self.edit_form(self.second, date='2026-10-24', time='07:31')
+        self.assertFalse(form.is_valid())
+        self.assertEqual(form.errors['date'], ["This entry can't be after the entry after it (24 Oct 2026, 07:30)."])
+
+    def test_edit_can_move_up_to_its_neighbours(self):
+        for new_date, new_time in [('2026-09-12', '07:00'), ('2026-10-24', '07:30')]:
+            # A valid form copies the new date onto the entry, so load the saved one again
+            self.second.refresh_from_db()
+            form = self.edit_form(self.second, date=new_date, time=new_time)
+            self.assertTrue(form.is_valid(), form.errors)
+
+    def test_first_entry_can_be_edited_earlier(self):
+        # No entry before it, so even a date before the planting date is fine
+        self.assertTrue(self.edit_form(self.first, date='2026-08-01', time='06:00').is_valid())
+
+    def test_latest_entry_can_be_edited_later(self):
+        self.assertTrue(self.edit_form(self.latest, date=timezone.localdate().isoformat()).is_valid())
+
     def test_date_picker_stops_at_today(self):
         widget = NewEntryForm(self.grower).fields['date'].widget
         self.assertEqual(widget.attrs['max'], timezone.localdate().isoformat())
