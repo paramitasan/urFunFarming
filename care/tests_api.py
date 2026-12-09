@@ -372,6 +372,11 @@ class CareWeatherApiTest(CareApiTestCase):
         self.assertEqual((window['date'], window['time']), (tomorrow.isoformat(), '06:00'))
         self.assertEqual((window['temp'], window['rain_mm'], window['description']), (27, 0, 'Sunny'))
 
+    def test_the_card_knows_the_place_and_when_it_was_read(self):
+        response = self.client.get(WEATHER_URL)
+        self.assertTrue(response.data['location_name'])
+        self.assertIsNotNone(response.data['fetched_at'])
+
     def test_a_silent_bmkg_still_answers_200(self):
         self.remote.side_effect = requests.ConnectionError('down')
         response = self.client.get(WEATHER_URL)

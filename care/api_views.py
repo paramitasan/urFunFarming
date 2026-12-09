@@ -208,6 +208,10 @@ def care_weather_api(request):
     return Response({
         'available': weather['available'],
         'error': weather['error'],
+        # The village from the grower's profile and when BMKG was last read,
+        # the two the website's card names above the hours
+        'location_name': weather['location_name'],
+        'fetched_at': weather['fetched_at'].isoformat() if weather['fetched_at'] else None,
         'today': {
             'summary': card['summary'],
             'rain': card['rain'],
