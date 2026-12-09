@@ -5,6 +5,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,10 +13,14 @@ from rest_framework.views import APIView
 from accounts.api_views import NOT_AN_OBJECT
 from accounts.permissions import IsGrower
 from accounts.views import form_errors
-from gardens.forms import GardenExploreFilterForm, GardenForm, GardenListFilterForm
-from gardens.models import Garden
-from gardens.serializers import OwnedGardenSerializer, PlantingSerializer, PublicGardenSerializer
-from gardens.views import _filtered_plantings, _public_gardens, _search_gardens
+from gardens.forms import GardenExploreFilterForm, GardenForm, GardenListFilterForm, PlantingForm
+from gardens.models import Garden, Planting
+from gardens.serializers import (
+    OwnedGardenSerializer, OwnedPlantingSerializer, PlantingSerializer, PublicGardenSerializer,
+)
+from gardens.views import (
+    _filtered_plantings, _owned_garden, _public_gardens, _search_gardens, _with_journal_metadata,
+)
 
 
 def _owner_gardens(user):
@@ -39,18 +44,22 @@ def _owner_data(request, garden):
     return OwnedGardenSerializer(garden, context={'request': request}).data
 
 
-def _save_garden(request, garden=None):
+def _validated_photo_form(request, form_class, instance=None):
     if not isinstance(request.data, dict):
-        return Response(NOT_AN_OBJECT, status=status.HTTP_400_BAD_REQUEST)
+        raise ValidationError(NOT_AN_OBJECT)
 
     data = dict(request.data.items())
-    if garden is not None:
+    if instance is not None:
         # Leaving the photo fields out of an edit keeps the current source.
-        data.setdefault('photo_url', garden.photo_url)
-    form = GardenForm(data, request.FILES, instance=garden)
+        data.setdefault('photo_url', instance.photo_url)
+    form = form_class(data, request.FILES, instance=instance)
     if not form.is_valid():
-        return Response({'errors': form_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+        raise ValidationError({'errors': form_errors(form)})
+    return form
 
+
+def _save_garden(request, garden=None):
+    form = _validated_photo_form(request, GardenForm, garden)
     saved = form.save(commit=False)
     if garden is None:
         saved.owner = request.user
@@ -58,6 +67,12 @@ def _save_garden(request, garden=None):
     saved.save()
     code = status.HTTP_201_CREATED if garden is None else status.HTTP_200_OK
     return Response(_owner_data(request, saved), status=code)
+
+
+def _owned_planting_data(request, planting):
+    return OwnedPlantingSerializer(
+        planting, context={'request': request, 'owner_view': True},
+    ).data
 
 
 @method_decorator(never_cache, name='dispatch')
@@ -174,3 +189,52 @@ class PublicGardenDetail(GardenEndpoint):
             'filtered_planting_count': count,
             'planting_methods': methods,
         })
+
+
+class OwnedPlantings(GardenEndpoint):
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsGrower()]
+        return super().get_permissions()
+
+    def get(self, request, garden_pk):
+        garden = _owned_garden(request, garden_pk)
+        form, plantings, count, methods = _filtered_plantings(garden, request.query_params)
+        if not form.is_valid():
+            return Response({'errors': form_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+        results = OwnedPlantingSerializer(
+            plantings, many=True, context={'request': request, 'owner_view': True},
+        ).data
+        return Response({'count': count, 'results': results, 'methods': methods})
+
+    def post(self, request, garden_pk):
+        garden = _owned_garden(request, garden_pk)
+        form = _validated_photo_form(request, PlantingForm)
+        planting = form.save(commit=False)
+        planting.garden = garden
+        planting.save()
+        planting.journal_entry_count = 0
+        planting.journal_is_public = False
+        return Response(_owned_planting_data(request, planting), status=status.HTTP_201_CREATED)
+
+
+class OwnedPlantingDetail(GardenEndpoint):
+    def planting(self, request, garden_pk, planting_pk):
+        return get_object_or_404(
+            _with_journal_metadata(Planting.objects.select_related('garden')),
+            pk=planting_pk,
+            garden_id=garden_pk,
+            garden__owner=request.user,
+        )
+
+    def get(self, request, garden_pk, planting_pk):
+        return Response(_owned_planting_data(request, self.planting(request, garden_pk, planting_pk)))
+
+    def put(self, request, garden_pk, planting_pk):
+        planting = self.planting(request, garden_pk, planting_pk)
+        form = _validated_photo_form(request, PlantingForm, planting)
+        return Response(_owned_planting_data(request, form.save()))
+
+    def delete(self, request, garden_pk, planting_pk):
+        self.planting(request, garden_pk, planting_pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

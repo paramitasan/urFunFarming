@@ -54,6 +54,15 @@ def _search_gardens(gardens, query):
     return gardens.filter(pk__in=matching)
 
 
+def _with_journal_metadata(plantings):
+    # Each plant card shows "N entries" and checks if the journal is public (journal_for),
+    # so both come with the plantings instead of two queries per card
+    return plantings.annotate(
+        journal_entry_count=Count('journal_entries'),
+        journal_is_public=Coalesce('journal__is_public', Value(False)),
+    )
+
+
 def _filtered_plantings(garden, params):
     form = PlantingFilterForm(params)
     # Same fallbacks as Planting.display_name and Planting.method
@@ -81,13 +90,7 @@ def _filtered_plantings(garden, params):
     else:
         plantings = plantings.none()
     count = plantings.count()
-    # Each plant card shows "N entries" and checks if the journal is public (journal_for),
-    # so both come with the plantings instead of two queries per card
-    plantings = plantings.annotate(
-        journal_entry_count=Count('journal_entries'),
-        journal_is_public=Coalesce('journal__is_public', Value(False)),
-    )
-    return form, plantings, count, methods
+    return form, _with_journal_metadata(plantings), count, methods
 
 
 @never_cache

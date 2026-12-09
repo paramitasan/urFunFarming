@@ -248,3 +248,135 @@ class PublicGardenAPITests(APITestCase):
             response = self.client.get(url, {'q': 'a' * 101})
             self.assertEqual(response.status_code, 400)
             self.assertIn('q', response.data['errors'])
+
+
+class OwnerPlantingAPITests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.owner = users.create_user(username='plant-owner')
+        cls.other = users.create_user(username='other-grower')
+        for user in (cls.owner, cls.other):
+            Profile.objects.update_or_create(user=user, defaults={'display_name': user.username, 'is_grower': True})
+        cls.token = Token.objects.create(user=cls.owner).key
+        cls.other_token = Token.objects.create(user=cls.other).key
+        cls.garden = Garden.objects.create(
+            owner=cls.owner, name='Balcony', location='Depok', growing_method='Pots', is_public=True,
+        )
+        cls.second_garden = Garden.objects.create(
+            owner=cls.owner, name='Other balcony', location='Depok', growing_method='Soil',
+        )
+        cls.other_garden = Garden.objects.create(
+            owner=cls.other, name='Rooftop', location='Jakarta', growing_method='Soil',
+        )
+        cls.tomato = Planting.objects.create(
+            garden=cls.garden, crop='Tomato', planting_date=date(2026, 9, 1),
+        )
+        cls.basil = Planting.objects.create(
+            garden=cls.garden, name='Sweet basil', crop='Basil', planting_date=date(2026, 10, 1),
+            growing_method='Soil',
+        )
+        PlantJournal.objects.update_or_create(planting=cls.tomato, defaults={'is_public': False})
+        JournalEntry.objects.create(
+            planting=cls.tomato, date=cls.tomato.planting_date, time=time(8),
+            height_cm=12, observation='Private journal entry',
+        )
+
+    def setUp(self):
+        self.list_url = reverse('gardens:gardens_api:plantings', args=[self.garden.pk])
+        self.detail_url = self.planting_url(self.garden)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token}')
+        self.fields = {'name': 'Pak choy', 'crop': 'Greens', 'planting_date': '2026-10-15'}
+
+    def planting_url(self, garden):
+        return reverse('gardens:gardens_api:planting_detail', args=[garden.pk, self.tomato.pk])
+
+    def test_owner_list_preserves_legacy_fallbacks_and_journal_counts(self):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(response.data['count'], 2)
+        self.assertEqual(response.data['methods'], ['Pots', 'Soil'])
+        self.assertEqual([plant['id'] for plant in response.data['results']], [self.basil.pk, self.tomato.pk])
+
+        filtered = self.client.get(self.list_url, {'q': 'tomato', 'month': '9', 'method': 'Pots'})
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(filtered.data['count'], 1)
+        [tomato] = filtered.data['results']
+        self.assertEqual(tomato['display_name'], 'Tomato')
+        self.assertEqual(tomato['method'], 'Pots')
+        self.assertFalse(tomato['journal_is_public'])
+        self.assertEqual(tomato['journal_entry_count'], 1)
+        invalid = self.client.get(self.list_url, {'q': 'a' * 101})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn('q', invalid.data['errors'])
+
+    def test_grower_create_assigns_garden_from_url_and_validates_form(self):
+        response = self.client.post(
+            self.list_url, {**self.fields, 'garden': self.other_garden.pk}, format='json',
+        )
+        self.assertEqual(response.status_code, 201)
+        planting = Planting.objects.get(pk=response.data['id'])
+        self.assertEqual(planting.garden_id, self.garden.pk)
+        self.assertEqual(response.data['journal_entry_count'], 0)
+        self.assertFalse(response.data['journal_is_public'])
+        invalid = self.client.post(
+            self.list_url, {**self.fields, 'name': '', 'planting_date': 'yesterday'}, format='json',
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(set(invalid.data['errors']), {'name', 'planting_date'})
+
+    def test_owner_who_stops_growing_can_read_edit_and_delete_but_cannot_add(self):
+        Profile.objects.filter(user=self.owner).update(is_grower=False)
+        self.assertEqual(self.client.get(self.list_url).status_code, 200)
+        self.assertEqual(self.client.post(self.list_url, self.fields, format='json').status_code, 403)
+        detail = self.client.get(self.detail_url)
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data['journal_entry_count'], 1)
+
+        edited = self.client.put(self.detail_url, self.fields, format='json')
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.data['display_name'], 'Pak choy')
+        self.assertEqual(edited.data['garden'], self.garden.pk)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 204)
+        self.assertFalse(Planting.objects.filter(pk=self.tomato.pk).exists())
+        self.assertFalse(JournalEntry.objects.filter(planting_id=self.tomato.pk).exists())
+        self.assertTrue(Garden.objects.filter(pk=self.garden.pk).exists())
+
+    def test_other_grower_and_mismatched_garden_cannot_access_planting(self):
+        mismatched = self.planting_url(self.second_garden)
+        self.assertEqual(self.client.get(mismatched).status_code, 404)
+        self.assertEqual(self.client.put(mismatched, self.fields, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(mismatched).status_code, 404)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.other_token}')
+        self.assertEqual(self.client.get(self.list_url).status_code, 404)
+        self.assertEqual(self.client.post(self.list_url, self.fields, format='json').status_code, 404)
+        self.assertEqual(self.client.get(self.detail_url).status_code, 404)
+        self.assertEqual(self.client.put(self.detail_url, self.fields, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(self.detail_url).status_code, 404)
+
+    def test_anonymous_user_cannot_use_owner_planting_endpoints(self):
+        self.client.credentials()
+        for method, url in [
+            ('get', self.list_url), ('post', self.list_url), ('get', self.detail_url),
+            ('put', self.detail_url), ('delete', self.detail_url),
+        ]:
+            with self.subTest(method=method, url=url):
+                self.assertEqual(getattr(self.client, method)(url).status_code, 401)
+
+    def test_planting_upload_can_be_replaced_with_a_link(self):
+        buffer = BytesIO()
+        Image.new('RGB', (4, 4), 'green').save(buffer, 'PNG')
+        upload = SimpleUploadedFile('plant.png', buffer.getvalue(), 'image/png')
+        link = 'https://example.com/pak-choy.png'
+
+        with TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            created = self.client.post(self.list_url, {**self.fields, 'photo': upload}, format='multipart')
+            self.assertEqual(created.status_code, 201)
+            self.assertIn('/media/plantings/plant', created.data['image_url'])
+            url = reverse('gardens:gardens_api:planting_detail', args=[self.garden.pk, created.data['id']])
+            edited = self.client.put(url, {**self.fields, 'photo_url': link}, format='json')
+            self.assertEqual(edited.status_code, 200)
+            self.assertEqual(edited.data['image_url'], link)
+            self.assertFalse(Planting.objects.get(pk=created.data['id']).photo)
