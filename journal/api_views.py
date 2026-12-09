@@ -1,5 +1,6 @@
 from django.core.paginator import Paginator
 from django.db.models import Count, Exists, OuterRef
+from django.http import QueryDict
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -107,16 +108,24 @@ def check_can_view(request, planting):
 
 
 def entry_form_data(request, fields):
-    # Turns the JSON body into data for JournalEntryForm. Returns (data, None), or (None, errors)
+    # Turns the JSON or multipart body into data for JournalEntryForm. Returns (data, None), or (None, errors)
     if not isinstance(request.data, dict):
         return None, NOT_AN_OBJECT['errors']
 
     data = {name: request.data.get(name) for name in fields}
 
+    if isinstance(request.data, QueryDict):
+        # A multipart body (the one with photo files) sends each list item as its own field
+        # with the same name, so getlist() collects them all
+        urls = request.data.getlist('photo_urls')
+        if 'remove_photos' in fields:
+            data['remove_photos'] = request.data.getlist('remove_photos')
+    else:
+        urls = request.data.get('photo_urls') or []
+        if not isinstance(urls, list):
+            return None, {'photo_urls': ['Send the photo links as a list.']}
+
     # The website form has five hidden link fields, so the list of links fills photo_1 to photo_5
-    urls = request.data.get('photo_urls') or []
-    if not isinstance(urls, list):
-        return None, {'photo_urls': ['Send the photo links as a list.']}
     if len(urls) > MAX_PHOTOS:
         return None, {'photo_urls': [f'You can add up to {MAX_PHOTOS} photos to one entry.']}
     for number, url in enumerate(urls, start=1):
@@ -185,7 +194,7 @@ def entry_detail_api(request, entry_id):
     data, errors = entry_form_data(request, EDIT_FIELDS)
     if errors:
         return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
-    form = JournalEntryForm(request.user, data=data, instance=entry)
+    form = JournalEntryForm(request.user, data=data, files=request.FILES, instance=entry)
     del form.fields['planting']   # same as edit_entry: the plant can't change
     if not form.is_valid():
         return Response({'errors': entry_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
@@ -243,8 +252,9 @@ def entry_create_api(request):
         return Response({'errors': errors}, status=status.HTTP_400_BAD_REQUEST)
 
     # The website's form, so the rules and messages are the same: only your own plants,
-    # no future dates, not before the planting date, at most 5 photos
-    form = JournalEntryForm(request.user, data=data)
+    # no future dates, not before the planting date, at most 5 photos, and the same photo file
+    # checks. request.FILES has the uploaded photos, and it's empty for a JSON body
+    form = JournalEntryForm(request.user, data=data, files=request.FILES)
     if not form.is_valid():
         return Response({'errors': entry_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
 

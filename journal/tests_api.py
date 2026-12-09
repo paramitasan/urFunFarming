@@ -5,6 +5,7 @@ from datetime import date, time, timedelta
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -14,6 +15,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import Profile
 from gardens.models import Garden, Planting
+from journal.forms import MAX_PHOTO_SIZE, PHOTO_ERROR
 from journal.models import EntryPhoto, JournalEntry, PlantJournal
 from journal.tests import FAST_HASHER, make_image
 
@@ -180,6 +182,11 @@ class JournalListFilterApiTest(JournalApiTestCase):
         self.assertEqual(counts['stage']['flowering'], 1)
         self.assertEqual(counts['health']['healthy'], 1)
 
+    def test_sort_by_name_z_to_a(self):
+        response = self.client.get(LIST_URL, {'sort': 'name_desc'})
+        names = [plant['display_name'] for plant in response.data['results']]
+        self.assertEqual(names, ['Mint', 'Kale', 'Cherry Tomato', 'Basil'])
+
 
 class MyPlantsApiTest(JournalApiTestCase):
     def test_needs_login(self):
@@ -305,6 +312,57 @@ class EntryCreateApiTest(JournalApiTestCase):
         for links, message in cases:
             response = self.client.post(CREATE_URL, entry_body(self.tomato, photo_urls=links), format='json')
             self.assertEqual(response.data['errors'], {'photo_urls': [message]})
+
+    def test_creates_an_entry_with_an_uploaded_photo(self):
+        # The phone sends multipart: the photo file plus a link, as repeated fields
+        self.use_token(self.grower)
+        body = entry_body(self.chili, photos=[make_image()], photo_urls=['https://example.com/a.jpg'])
+        response = self.client.post(CREATE_URL, body, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        srcs = [photo['src'] for photo in response.data['photos']]
+        # Uploads are saved first, then links, like on the website
+        self.assertTrue(srcs[0].startswith('http://testserver/media/'))
+        self.assertEqual(srcs[1], 'https://example.com/a.jpg')
+        upload = EntryPhoto.objects.get(entry_id=response.data['id'], url='')
+        self.assertTrue(os.path.exists(upload.image.path))
+
+    @override_settings(SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https'))
+    def test_uploaded_photo_link_is_https_behind_the_proxy(self):
+        # Same setting as on PWS: the proxy's header says the phone used https (on port 443,
+        # the normal https port, so the link has no port in it)
+        self.use_token(self.grower)
+        body = entry_body(self.chili, photos=[make_image()])
+        response = self.client.post(
+            CREATE_URL, body, format='multipart', HTTP_X_FORWARDED_PROTO='https', SERVER_PORT='443',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data['photos'][0]['src'].startswith('https://testserver/media/'))
+
+    def test_bad_photo_files_give_400(self):
+        self.use_token(self.grower)
+        # A real PNG with zeros after it, so it's still a PNG but over 5 MB
+        too_big = SimpleUploadedFile('big.png', make_image().read() + b'\0' * MAX_PHOTO_SIZE)
+        bad_files = [
+            make_image('plant.gif', 'GIF'),
+            SimpleUploadedFile('plant.jpg', b'not an image'),
+            too_big,
+        ]
+        for bad_file in bad_files:
+            body = entry_body(self.chili, photos=[bad_file])
+            response = self.client.post(CREATE_URL, body, format='multipart')
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(response.data['errors'], {'photo_urls': [PHOTO_ERROR]})
+        self.assertEqual(JournalEntry.objects.count(), 3)   # nothing was saved
+
+    def test_six_photos_in_total_give_400(self):
+        # 2 uploads and 4 links: each part is fine, but together they're over the limit
+        self.use_token(self.grower)
+        links = ['https://example.com/a.jpg'] * 4
+        body = entry_body(self.chili, photos=[make_image(), make_image()], photo_urls=links)
+        response = self.client.post(CREATE_URL, body, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['errors'], {'photo_urls': ['You can add up to 5 photos to one entry.']})
+        self.assertFalse(JournalEntry.objects.filter(planting=self.chili).exists())
 
     def test_body_must_be_an_object(self):
         self.use_token(self.grower)
@@ -442,6 +500,29 @@ class EntryEditDeleteApiTest(JournalApiTestCase):
         body = entry_body(self.tomato, photo_urls=['https://example.com/new.jpg'] * 6)
         response = self.client.put(entry_url(self.latest), body, format='json')
         self.assertEqual(response.data['errors'], {'photo_urls': ['You can add up to 5 photos to one entry.']})
+
+    def test_edit_with_multipart(self):
+        # remove_photos comes as repeated fields, next to the new photo file
+        old = EntryPhoto.objects.create(entry=self.latest, url='https://example.com/a.jpg')
+        EntryPhoto.objects.create(entry=self.latest, url='https://example.com/b.jpg')
+        self.use_token(self.grower)
+        body = entry_body(self.tomato, remove_photos=[old.pk], photos=[make_image()])
+        response = self.client.put(entry_url(self.latest), body, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        srcs = [photo['src'] for photo in response.data['photos']]
+        self.assertEqual(srcs[0], 'https://example.com/b.jpg')
+        self.assertTrue(srcs[1].startswith('http://testserver/media/'))
+        self.assertFalse(EntryPhoto.objects.filter(pk=old.pk).exists())
+
+    def test_upload_limit_counts_the_photos_already_there(self):
+        for letter in 'abc':
+            EntryPhoto.objects.create(entry=self.latest, url=f'https://example.com/{letter}.jpg')
+        self.use_token(self.grower)
+        body = entry_body(self.tomato, photos=[make_image(), make_image(), make_image()])
+        response = self.client.put(entry_url(self.latest), body, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['errors'], {'photo_urls': ['You can add up to 5 photos to one entry.']})
+        self.assertEqual(self.latest.photos.count(), 3)   # nothing was added
 
     def test_delete_removes_the_entry_and_its_photo_files(self):
         photo = EntryPhoto.objects.create(entry=self.latest, image=make_image())
