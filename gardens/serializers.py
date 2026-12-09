@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from gardens.models import Garden, Planting
@@ -56,6 +57,7 @@ class PublicGardenSerializer(PhotoSerializer):
             'username': obj.owner.username,
             'display_name': getattr(profile, 'display_name', '') or obj.owner.username,
             'area': getattr(profile, 'area', ''),
+            'member_since': timezone.localdate(obj.owner.date_joined).isoformat(),
         }
 
 

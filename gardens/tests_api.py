@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, time, timezone
 from io import BytesIO
 from tempfile import TemporaryDirectory
 
@@ -12,6 +12,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import Profile
 from gardens.models import Garden, Planting
+from journal.models import JournalEntry, PlantJournal
 
 
 class OwnerGardenAPITests(APITestCase):
@@ -135,3 +136,115 @@ class OwnerGardenAPITests(APITestCase):
             cleared = self.client.put(self.detail, {**self.fields, 'photo-clear': True}, format='json')
             self.assertEqual(cleared.status_code, 200)
             self.assertIsNone(cleared.data['image_url'])
+
+
+class PublicGardenAPITests(APITestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.grower = users.create_user(
+            username='grower', date_joined=datetime(2026, 9, 30, 18, tzinfo=timezone.utc),
+        )
+        Profile.objects.update_or_create(
+            user=cls.grower, defaults={'display_name': 'Garden Grower', 'area': 'Depok'},
+        )
+        cls.member = users.create_user(username='member')
+        inactive = users.create_user(username='inactive', is_active=False)
+        cls.token = Token.objects.create(user=cls.member).key
+        cls.public_garden = Garden.objects.create(
+            owner=cls.grower, name='Balcony', location='Depok', growing_method='Pots',
+            is_public=True, public_summary='Open to visitors', private_notes='Only the owner',
+        )
+        cls.member_garden = Garden.objects.create(
+            owner=cls.member, name='a rooftop', location='Jakarta', growing_method='Soil',
+            is_public=True,
+        )
+        cls.private_garden = Garden.objects.create(
+            owner=cls.member, name='Private garden', location='Bogor', growing_method='Raised bed',
+        )
+        cls.inactive_garden = Garden.objects.create(
+            owner=inactive, name='Inactive garden', location='Bandung', growing_method='Hydroponics',
+            is_public=True,
+        )
+        cls.tomato = Planting.objects.create(
+            garden=cls.public_garden, crop='Cherry tomato', planting_date=date(2026, 9, 1),
+        )
+        cls.basil = Planting.objects.create(
+            garden=cls.public_garden, name='Sweet basil', crop='Basil',
+            planting_date=date(2026, 10, 1), growing_method='Soil',
+        )
+        for plant, is_public in [(cls.tomato, False), (cls.basil, True)]:
+            PlantJournal.objects.update_or_create(planting=plant, defaults={'is_public': is_public})
+            JournalEntry.objects.create(
+                planting=plant, date=plant.planting_date, time=time(8), height_cm=12,
+                observation='First entry',
+            )
+
+    def setUp(self):
+        self.explore = reverse('gardens:gardens_api:explore')
+
+    def detail_url(self, garden):
+        return reverse('gardens:gardens_api:public_detail', args=[garden.pk])
+
+    def test_visitor_sees_public_gardens_of_active_owners_only(self):
+        response = self.client.get(self.explore, {'sort': 'name'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertEqual(response.data['count'], 2)
+        rooftop, balcony = response.data['results']
+        self.assertEqual([rooftop['id'], balcony['id']], [self.member_garden.pk, self.public_garden.pk])
+        self.assertEqual(response.data['locations'], ['Depok', 'Jakarta'])
+        self.assertEqual(response.data['methods'], ['Pots', 'Soil'])
+        self.assertEqual(balcony['owner'], {
+            'username': 'grower', 'display_name': 'Garden Grower', 'area': 'Depok',
+            'member_since': '2026-10-01',
+        })
+        self.assertNotIn('private_notes', balcony)
+
+    def test_member_excludes_own_garden_and_search_preserves_planting_count(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token}')
+        self.assertEqual(self.client.get(self.explore).data['count'], 1)
+
+        response = self.client.get(self.explore, {'q': 'tomato', 'location': 'Depok', 'method': 'Pots'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['locations'], ['Depok'])
+        self.assertEqual(response.data['methods'], ['Pots'])
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['planting_count'], 2)
+        self.assertEqual(self.client.get(self.explore, {'q': 'Only the owner'}).data['count'], 0)
+
+    def test_public_detail_includes_plantings_but_hides_private_journal_counts(self):
+        url = self.detail_url(self.public_garden)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('private_notes', response.data)
+        self.assertEqual(response.data['planting_count'], 2)
+        basil, tomato = response.data['plantings']
+        self.assertEqual([basil['id'], tomato['id']], [self.basil.pk, self.tomato.pk])
+        self.assertTrue(basil['journal_is_public'])
+        self.assertEqual(basil['journal_entry_count'], 1)
+        self.assertFalse(tomato['journal_is_public'])
+        self.assertEqual(tomato['journal_entry_count'], 0)
+        self.assertEqual(tomato['display_name'], 'Cherry tomato')
+        self.assertEqual(tomato['method'], 'Pots')
+
+        filtered = self.client.get(url, {'q': 'tomato', 'month': '9', 'method': 'Pots'}).data
+        self.assertEqual(filtered['planting_count'], 2)
+        self.assertEqual(filtered['filtered_planting_count'], 1)
+        self.assertEqual([plant['id'] for plant in filtered['plantings']], [self.tomato.pk])
+
+    def test_private_and_inactive_gardens_are_hidden_and_owner_is_redirected(self):
+        for garden in (self.private_garden, self.inactive_garden):
+            self.assertEqual(self.client.get(self.detail_url(garden)).status_code, 404)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token}')
+        for garden in (self.member_garden, self.private_garden):
+            response = self.client.get(self.detail_url(garden))
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response['Location'], reverse('gardens:gardens_api:detail', args=[garden.pk]))
+
+    def test_invalid_filters_get_json_field_errors(self):
+        for url in (self.explore, self.detail_url(self.public_garden)):
+            response = self.client.get(url, {'q': 'a' * 101})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn('q', response.data['errors'])

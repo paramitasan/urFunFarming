@@ -1,21 +1,21 @@
 from django.db.models import Count, Q
 from django.db.models.functions import Lower
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.api_views import NOT_AN_OBJECT
 from accounts.permissions import IsGrower
 from accounts.views import form_errors
-from gardens.forms import GardenForm, GardenListFilterForm
+from gardens.forms import GardenExploreFilterForm, GardenForm, GardenListFilterForm
 from gardens.models import Garden
-from gardens.serializers import OwnedGardenSerializer
-from gardens.views import _search_gardens
+from gardens.serializers import OwnedGardenSerializer, PlantingSerializer, PublicGardenSerializer
+from gardens.views import _filtered_plantings, _public_gardens, _search_gardens
 
 
 def _owner_gardens(user):
@@ -26,6 +26,13 @@ def _with_planting_count(gardens):
     return gardens.select_related('owner__profile').annotate(
         planting_count=Count('plantings', distinct=True),
     )
+
+
+def _garden_order(sort):
+    return {
+        'oldest': ('created_at', 'id'),
+        'name': (Lower('name'), 'id'),
+    }.get(sort, ('-created_at', '-id'))
 
 
 def _owner_data(request, garden):
@@ -89,12 +96,8 @@ class MyGardens(GardenEndpoint):
         )
         if visibility:
             gardens = gardens.filter(is_public=visibility == 'public')
-        order = {
-            'oldest': ('created_at', 'id'),
-            'name': (Lower('name'), 'id'),
-        }.get(form.cleaned_data['sort'], ('-created_at', '-id'))
         results = OwnedGardenSerializer(
-            _with_planting_count(gardens).order_by(*order),
+            _with_planting_count(gardens).order_by(*_garden_order(form.cleaned_data['sort'])),
             many=True,
             context={'request': request},
         ).data
@@ -119,3 +122,55 @@ class OwnedGardenDetail(GardenEndpoint):
     def delete(self, request, pk):
         self.garden(request, pk).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ExploreGardens(GardenEndpoint):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        form = GardenExploreFilterForm(request.query_params)
+        if not form.is_valid():
+            return Response({'errors': form_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+
+        gardens = _public_gardens()
+        if request.user.is_authenticated:
+            gardens = gardens.exclude(owner=request.user)
+        locations = list(gardens.order_by('location').values_list('location', flat=True).distinct())
+        methods = list(gardens.order_by('growing_method').values_list('growing_method', flat=True).distinct())
+
+        query = form.cleaned_data['q']
+        location = form.cleaned_data['location']
+        method = form.cleaned_data['method']
+        if query:
+            gardens = _search_gardens(gardens, query)
+        if location:
+            gardens = gardens.filter(location=location)
+        if method:
+            gardens = gardens.filter(growing_method=method)
+        results = PublicGardenSerializer(
+            _with_planting_count(gardens).order_by(*_garden_order(form.cleaned_data['sort'])),
+            many=True,
+            context={'request': request},
+        ).data
+        return Response({'count': len(results), 'results': results, 'locations': locations, 'methods': methods})
+
+
+class PublicGardenDetail(GardenEndpoint):
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        if request.user.is_authenticated and _owner_gardens(request.user).filter(pk=pk).exists():
+            return redirect('gardens:gardens_api:detail', pk=pk)
+
+        garden = get_object_or_404(_with_planting_count(_public_gardens()), pk=pk)
+        form, plantings, count, methods = _filtered_plantings(garden, request.query_params)
+        if not form.is_valid():
+            return Response({'errors': form_errors(form)}, status=status.HTTP_400_BAD_REQUEST)
+
+        context = {'request': request}
+        return Response({
+            **PublicGardenSerializer(garden, context=context).data,
+            'plantings': PlantingSerializer(plantings, many=True, context=context).data,
+            'filtered_planting_count': count,
+            'planting_methods': methods,
+        })
