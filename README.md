@@ -411,6 +411,41 @@ ChatGPT assisted with the Django implementation, adapting the shared Figma desig
 
 **Chat history:** https://claude.ai/share/268309b0-3ec8-47a5-b2ff-afb44702c572. This was one claude.ai chat that covers only the forum module.
 
-#### Modules 2 and 5
+
+#### Module 5: Care Planning and Weather (Tahir)
+
+**Tools and purpose**
+
+- **Claude (Anthropic)** and **ChatGPT (OpenAI)** were used as supporting tools depending on availability. I mainly used them to ask specific programming questions, understand errors and get suggestions for improving existing code.
+- AI helped with smaller parts of the Django implementation and the Flutter integration, especially API communication, code structure, debugging and occasional refactoring.
+- I also used AI to improve code readability, write or clarify comments and explain unfamiliar concepts.
+- Claude was additionally used to generate test cases for the Care Planning module. The tests were reviewed and executed as part of the development process.
+- AI did not directly modify the repository. I remained responsible for the implementation and the underlying application logic.
+
+**Prompt strategy**
+
+- I often used ChatGPT's voice input to explain my ideas, describe technical problems or formulate questions in my own words. I then asked ChatGPT to turn these explanations into clear and structured prompts for Claude.
+- This approach helped me provide better context, define specific requirements and receive more relevant answers from Claude. The original ideas and implementation decisions came from me while ChatGPT mainly helped with formulating the prompts.
+- I worked on individual features and problems instead of asking AI to generate the entire module. Most prompts included a specific question, an error message or a relevant code snippet.
+- For the Django backend, I asked for suggestions related to care task CRUD operations, filtering, status updates and ensuring that users could only access their own tasks.
+- For the weather functionality, I used AI to help understand how the existing BMKG weather service could be connected to the care planning features. The main logic for comparing forecasts with individual weather preferences was determined during implementation.
+- For Flutter, I asked questions about connecting the mobile application to the Django API, handling JSON responses and keeping the frontend consistent with the backend.
+- When code became difficult to read, I occasionally asked for refactoring suggestions or clearer comments without changing the intended behaviour.
+- For testing, I asked Claude to generate test cases for the existing implementation and explain what the individual tests were checking.
+- I decided which suggestions to apply and integrated the relevant changes into the project myself.
+
+**Limitations and manual fixes**
+
+- AI suggestions did not always match the existing project structure or the implementation of other modules. I had to check model fields, URL patterns and API responses before applying them.
+- During backend and Flutter integration, some API requests returned HTTP 404 errors. These required checking the endpoint paths and distinguishing routing problems from deployment-related issues.
+- The weather integration required attention to cases where forecast data could be missing or temporarily unavailable. The application needed to remain usable even when weather recommendations could not be displayed.
+- Some suggested code changes were unnecessarily complicated or did not fit the existing implementation. I reviewed these suggestions and kept the solutions that matched the module requirements.
+- AI-generated tests were not treated as proof that the module worked correctly. The tests had to be executed and checked against the actual Django implementation.
+- I made the final implementation decisions and was responsible for reviewing the code, resolving integration issues and ensuring that the Care Planning features worked with the rest of the project.
+
+**Chat history:** [Module 5, Chatlog](docs/module5-qa.md). The chat was exported into a Markdown file and uploaded to the repository instead of sharing a direct chat link. Sensitive information such as authentication tokens and other private data was redacted for privacy and security reasons. The document does not cover every interaction with Claude and ChatGPT during the development of Module 5.
+
+
+#### Modules 2 
 
 The owners' own AI disclosure was not received before the deadline. Any AI use in those modules is the owner's to disclose.
