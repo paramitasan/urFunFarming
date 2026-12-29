@@ -293,7 +293,7 @@ class WebsiteLoginUnchangedTest(ApiAuthTestCase):
 
 
 class CorsTest(APITestCase):
-    """CORS for `flutter run -d chrome`: only /api/ and /media/, only localhost origins, never credentials."""
+    """CORS for `flutter run -d chrome`: only /api/, /media/ and /gardens/api/, only localhost origins, never credentials."""
 
     LOCALHOST = 'http://localhost:53421'
 
@@ -347,6 +347,16 @@ class CorsTest(APITestCase):
         # /static/ is left to WhiteNoise, which already sends "*" on public files; corsheaders must not echo the origin
         response = self.client.get('/static/css/style.css', HTTP_ORIGIN=self.LOCALHOST)
         self.assertNotEqual(response.headers.get('Access-Control-Allow-Origin'), self.LOCALHOST)
+
+    def test_gardens_api_gets_the_header_but_gardens_pages_do_not(self):
+        origin = 'http://localhost:5000'
+        response = self.client.get('/gardens/api/explore/', HTTP_ORIGIN=origin)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), origin)
+        # The normal website page must stay without it
+        response = self.client.get('/gardens/explore/', HTTP_ORIGIN=origin)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn('Access-Control-Allow-Origin', response.headers)
 
 
 class AuthThrottleTest(ApiAuthTestCase):

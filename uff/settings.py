@@ -102,9 +102,9 @@ REST_FRAMEWORK = {
 
 # CORS for `flutter run -d chrome`: the Flutter web app runs on localhost or 127.0.0.1 with a random
 # port, so the browser needs these headers to call the API and load uploaded photos (/media/).
-# Only /api/ and /media/ get them. No credentials: the app sends its token in the Authorization
-# header, so a localhost page can never ride on someone's website login session.
-CORS_URLS_REGEX = r'^/(api|media)/.*$'
+# Only /api/, /media/ and /gardens/api/ get them. No credentials: the app sends its token in the
+# Authorization header, so a localhost page can never ride on someone's website login session.
+CORS_URLS_REGEX = r'^/(api|media|gardens/api)/.*$'
 CORS_ALLOWED_ORIGIN_REGEXES = [r'^http://(localhost|127\.0\.0\.1):\d+$']
 
 
