@@ -34,12 +34,13 @@ class JournalEntrySerializer(serializers.ModelSerializer):
 
 
 class PlantingSerializer(serializers.ModelSerializer):
+    garden_id = serializers.IntegerField(read_only=True)
     garden_name = serializers.CharField(source='garden.name', read_only=True)
     is_public = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Planting
-        fields = ('id', 'display_name', 'garden_name', 'planting_date', 'is_public')
+        fields = ('id', 'display_name', 'garden_id', 'garden_name', 'planting_date', 'is_public')
         read_only_fields = fields
 
 class JournalListItemSerializer(PlantingSerializer):
