@@ -27,7 +27,7 @@
                 <ul aria-labelledby="care-preview-label" data-threshold-preview>
                     {% for slot in card.slots %}
                     {% localize off %}
-                    <li class="care-preview-chip{% if slot.good %} is-good{% endif %}" data-rain="{{ slot.rain_mm }}" data-temp="{{ slot.temp }}" data-wind="{{ slot.wind_kmh }}">
+                    <li class="care-preview-chip{% if slot.good %} is-good{% endif %}" data-rain="{% if slot.rain_mm is not None %}{{ slot.rain_mm }}{% endif %}" data-kind="{{ slot.kind }}" data-temp="{{ slot.temp }}" data-wind="{{ slot.wind_kmh }}">
                         <time datetime="{{ slot.time|date:'c' }}">{{ slot.time|date:'H:i' }}</time>
                         <span class="visually-hidden">{% if slot.good %}within{% else %}outside{% endif %} your limits</span>
                     </li>

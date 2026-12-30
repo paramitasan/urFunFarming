@@ -50,10 +50,10 @@ class NormalizeTests(TestCase):
     def test_readme_shape_and_missing_readings(self):
         moment = datetime(2026, 10, 28, 21, 0, tzinfo=JAKARTA)
         missing = bmkg_entry(moment.replace(hour=18))
-        missing['tp'] = None
+        missing['hu'] = None
         payload = {'lokasi': {'desa': 'Gambir'}, 'cuaca': [[missing, bmkg_entry(moment, desc='Clear', code=0)]]}
         slots = normalize(payload)['slots']
-        # The slot with no rain reading is skipped, not filled with zero
+        # The slot with no humidity reading is skipped, not filled with zero
         self.assertEqual(len(slots), 1)
         self.assertEqual(slots[0]['kind'], 'moon')
 
@@ -72,7 +72,7 @@ class GetForecastTests(TestCase):
         with patch_bmkg(bmkg_payload(slots_from_now())) as remote:
             data = get_forecast(TEBET)
         self.assertEqual(len(data['slots']), 8)
-        remote.assert_called_once_with(BMKG_URL, params={'adm4': TEBET}, timeout=TIMEOUT_SECONDS)
+        remote.assert_called_once_with(f'{BMKG_URL}/{TEBET}', timeout=TIMEOUT_SECONDS)
         self.assertLessEqual(TIMEOUT_SECONDS, 5)
 
     def test_each_location_is_cached_for_an_hour(self):
@@ -178,7 +178,7 @@ class ForecastForUserTests(TestCase):
         self.user.profile.adm4_code = TEBET
         with patch_bmkg(bmkg_payload(slots_from_now())) as remote:
             weather = forecast_for_user(self.user)
-        self.assertEqual(remote.call_args.kwargs['params'], {'adm4': TEBET})
+        self.assertEqual(remote.call_args.args[0], f'{BMKG_URL}/{TEBET}')
         self.assertTrue(weather['available'])
         self.assertEqual(weather['location_name'], 'Tebet')
         self.assertTrue(weather['has_location'])

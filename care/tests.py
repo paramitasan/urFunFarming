@@ -14,7 +14,7 @@ from accounts.models import Profile
 from care.models import CareSettings, CareTask
 from care.planning import NO_FORECAST, best_times, check_data, today_card, weather_check
 from gardens.models import Garden, Planting
-from weather.services import JAKARTA
+from weather.services import BMKG_URL, JAKARTA
 from weather.testing import bmkg_payload, patch_bmkg, slots_from_now
 
 
@@ -336,7 +336,7 @@ class CareWeatherPageTests(CareViewTestCase):
         self.user.profile.save()
         self.remote.return_value.json.return_value = bmkg_payload(slots_from_now(count=4, t=28, tp=0) + slots_from_now(count=2, start_hours=11, t=35))
         response = self.client.get(reverse('care:index'))
-        self.assertEqual(self.remote.call_args.kwargs['params'], {'adm4': '31.74.01.1001'})
+        self.assertEqual(self.remote.call_args.args[0], f'{BMKG_URL}/31.74.01.1001')
         self.assertContains(response, 'Weather today in Tebet')
         self.assertContains(response, self.SOURCE)
         self.assertContains(response, 'Green hours: rain up to 2 mm, up to 32 °C, wind up to 15 km/h.')
@@ -348,7 +348,7 @@ class CareWeatherPageTests(CareViewTestCase):
         response = self.client.get(reverse('care:index'))
         self.assertContains(response, 'Set your area in your profile to see local weather')
         self.assertContains(response, 'href="/profile/#location"')
-        self.assertEqual(self.remote.call_args.kwargs['params'], {'adm4': '31.71.03.1001'})
+        self.assertEqual(self.remote.call_args.args[0], f'{BMKG_URL}/31.71.03.1001')
 
     def test_each_weather_page_shows_the_fallback_when_bmkg_is_down(self):
         task = self.make_task()
