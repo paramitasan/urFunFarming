@@ -2,7 +2,7 @@
 from django.utils import timezone
 
 from marketplace.dates import JAKARTA
-from weather.services import WeatherUnavailable, get_forecast  # noqa: F401 (views import WeatherUnavailable from here)
+from weather.services import WeatherUnavailable, get_forecast, rain_ok  # noqa: F401 (views import WeatherUnavailable from here)
 
 # A BMKG village code near each collection city's centre, never a grower's address
 CITY_ADM4 = {
@@ -31,6 +31,6 @@ def filter_pickup_times(data, criteria, listing):
             continue
         if not criteria['start_time'] <= moment.time().replace(tzinfo=None) <= criteria['end_time']:
             continue
-        if slot['rain_mm'] <= criteria['max_rain'] and slot['temp'] <= criteria['max_temperature']:
+        if rain_ok(slot, criteria['max_rain']) and slot['temp'] <= criteria['max_temperature']:
             matches.append(slot)
     return matches

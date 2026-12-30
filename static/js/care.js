@@ -34,11 +34,19 @@ if (thresholdPanel) {
         }
     });
 
+    // Same rule as rain_ok in weather/services.py; data-rain is empty when the amount is unknown
+    function rainOk(chip, limit) {
+        if (chip.dataset.rain === '') {
+            return chip.dataset.kind !== 'rain' || limit >= 20;
+        }
+        return Number(chip.dataset.rain) <= limit;
+    }
+
     function updatePreview() {
         const [rain, temp, wind] = inputs.map((input) => Number(input.value));
         thresholdPanel.querySelectorAll('.care-preview-chip').forEach((chip) => {
             // Same rule as meets_thresholds in weather/services.py
-            const good = Number(chip.dataset.rain) <= rain && Number(chip.dataset.temp) <= temp && Number(chip.dataset.wind) <= wind;
+            const good = rainOk(chip, rain) && Number(chip.dataset.temp) <= temp && Number(chip.dataset.wind) <= wind;
             chip.classList.toggle('is-good', good);
             chip.querySelector('.visually-hidden').textContent = good ? 'within your limits' : 'outside your limits';
         });

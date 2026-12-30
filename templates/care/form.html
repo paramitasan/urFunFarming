@@ -60,7 +60,7 @@
                             {% include 'weather/_icon.html' with kind=window.kind %}
                             <span class="care-best-time-text">
                                 <strong>{{ window.label }}</strong>
-                                <span>{{ window.description }}, {{ window.temp|floatformat:0 }}&deg; &middot; {{ window.rain_mm|floatformat:"-1" }} mm</span>
+                                <span>{{ window.description }}, {{ window.temp|floatformat:0 }}&deg;{% if window.rain_mm is not None %} &middot; {{ window.rain_mm|floatformat:"-1" }} mm{% endif %}</span>
                             </span>
                             <span class="care-selected-tag">Selected</span>
                         </a>

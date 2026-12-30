@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 from django.utils import timezone
 
-from weather.services import mark_good
+from weather.services import mark_good, rain_ok
 
 SLOT_HOURS = 3
 DAYLIGHT_FROM = 5
@@ -27,11 +27,13 @@ def _windows(slots):
             windows.append({'start': start, 'end': end, 'slots': [slot]})
     for window in windows:
         first = window['slots'][0]
+        rain = [s['rain_mm'] for s in window['slots']]
         window.update(
             kind=first['kind'],
             description=first['description'],
             temp=max(s['temp'] for s in window['slots']),
-            rain_mm=sum(s['rain_mm'] for s in window['slots']),
+            # One unknown hour makes the total unknown
+            rain_mm=None if None in rain else sum(rain),
         )
     return windows
 
@@ -49,14 +51,15 @@ def today_card(weather, care_settings):
     slots = mark_good(weather['today'], *limits) if weather['available'] else []
     if not slots:
         return {'slots': [], 'summary': '', 'rain': False}
-    rainy = [s for s in slots if s['kind'] == 'rain' or s['rain_mm'] > float(care_settings.max_rain_mm)]
+    rainy = [s for s in slots if s['kind'] == 'rain' or not rain_ok(s, care_settings.max_rain_mm)]
     parts = []
     if rainy:
         first = rainy[0]
         at = timezone.localtime(first['time'])
         if first['good']:
-            # BMKG says rain, but little enough to stay inside the grower's limit
-            parts.append(f'Light rain around {at:%H:%M}, within your rain limit.')
+            # BMKG says rain, but it stays inside the grower's limit. Only call it light if we know the amount
+            label = 'Rain' if first['rain_mm'] is None else 'Light rain'
+            parts.append(f'{label} around {at:%H:%M}, within your rain limit.')
         else:
             parts.append(f'Rain expected around {at:%H:%M}.')
     else:
@@ -86,7 +89,7 @@ def _part_of_day(moment):
 
 def _over_limits(slot, care_settings):
     over = []
-    if slot['rain_mm'] > float(care_settings.max_rain_mm):
+    if not rain_ok(slot, care_settings.max_rain_mm):
         over.append('rain')
     if slot['temp'] > float(care_settings.max_temp_c):
         over.append('temperature')
@@ -99,8 +102,9 @@ def slot_message(slot, care_settings):
     """'Tuesday morning looks good: cloudy, 30°, 0 mm rain, wind 5 km/h. Meets all your thresholds.'"""
     moment = timezone.localtime(slot['time'])
     when = f'{moment:%A} {_part_of_day(moment)}'
+    rain = '' if slot['rain_mm'] is None else f'{slot["rain_mm"]:g} mm rain, '
     reading = (
-        f'{slot["description"].lower()}, {slot["temp"]:.0f}°, {slot["rain_mm"]:g} mm rain, '
+        f'{slot["description"].lower()}, {slot["temp"]:.0f}°, {rain}'
         f'wind {slot["wind_kmh"]:.0f} km/h'
     )
     over = _over_limits(slot, care_settings)

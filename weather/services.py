@@ -2,7 +2,7 @@
 
 Every page that shows weather goes through this file, so the server makes at most
 one BMKG request per location per hour and the browser never calls BMKG itself.
-API docs: https://data.bmkg.go.id/prakiraan-cuaca/
+API docs: https://www.bmkg.go.id/data/prakiraan-cuaca
 """
 import math
 import re
@@ -14,7 +14,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 
-BMKG_URL = 'https://api.bmkg.go.id/publik/prakiraan-cuaca'
+BMKG_URL = 'https://www.bmkg.go.id/publik/cuaca'
 SOURCE = 'BMKG'
 UNAVAILABLE_MESSAGE = 'Weather is unavailable right now'
 TIMEOUT_SECONDS = 5
@@ -23,6 +23,8 @@ CACHE_SECONDS = 60 * 60
 # After a failure, wait a few minutes before asking BMKG again
 FAILURE_CACHE_SECONDS = 5 * 60
 JAKARTA = ZoneInfo('Asia/Jakarta')
+# From this limit up, the user is fine with rain (the app sends 100 for "rain is fine")
+RAIN_IS_FINE_MM = 20
 # Village code (kode wilayah tingkat IV), e.g. 31.71.03.1001
 ADM4_PATTERN = re.compile(r'^\d{2}\.\d{2}\.\d{2}\.\d{4}$')
 
@@ -58,8 +60,9 @@ def normalize(payload):
     """Turn a BMKG response into {'location', 'slots', 'fetched_at', 'source'}.
 
     Each slot is a simple dict: time, temp, rain_mm, wind_kmh, humidity,
-    description, icon and kind. Raises ValueError, KeyError, TypeError or
-    IndexError when the response is not the shape we expect.
+    description, icon and kind. rain_mm is None when BMKG gives no amount.
+    Raises ValueError, KeyError, TypeError or IndexError when the response is
+    not the shape we expect.
     """
     if not isinstance(payload, dict):
         raise ValueError('Expected a JSON object')
@@ -80,16 +83,18 @@ def normalize(payload):
             raise ValueError('Expected a list of 3-hourly entries')
         for entry in day:
             moment = datetime.strptime(entry['local_datetime'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=zone)
-            values = (entry.get('t'), entry.get('tp'), entry.get('ws'), entry.get('hu'))
+            values = (entry.get('t'), entry.get('ws'), entry.get('hu'))
             # A missing reading is skipped, never turned into a made-up zero
             if any(value is None for value in values):
                 continue
-            temp, rain, wind, humidity = values
+            temp, wind, humidity = values
+            # BMKG no longer sends the rain amount, so it can be unknown
+            rain = entry.get('tp')
             description = entry.get('weather_desc_en') or entry.get('weather_desc') or ''
             slots.append({
                 'time': moment,
                 'temp': _number(temp, -20, 60),
-                'rain_mm': _number(rain, 0),
+                'rain_mm': None if rain is None else _number(rain, 0),
                 'wind_kmh': _number(wind, 0),
                 'humidity': _number(humidity, 0, 100),
                 'description': description,
@@ -127,7 +132,7 @@ def get_forecast(adm4):
             raise WeatherUnavailable(UNAVAILABLE_MESSAGE)
         return cached
     try:
-        response = requests.get(BMKG_URL, params={'adm4': adm4}, timeout=TIMEOUT_SECONDS)
+        response = requests.get(f'{BMKG_URL}/{adm4}', timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
         data = normalize(response.json())
     except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
@@ -150,10 +155,17 @@ def location_for_user(user):
     return {'adm4': default_adm4(), 'name': '', 'has_location': False}
 
 
+def rain_ok(slot, max_rain_mm):
+    # Without an amount, go by the weather kind, unless the limit says rain is fine
+    if slot['rain_mm'] is None:
+        return slot['kind'] != 'rain' or float(max_rain_mm) >= RAIN_IS_FINE_MM
+    return slot['rain_mm'] <= float(max_rain_mm)
+
+
 def meets_thresholds(slot, max_rain_mm, max_temp_c, max_wind_kmh):
     # A "good" slot is within all three of the user's limits
     return (
-        slot['rain_mm'] <= float(max_rain_mm)
+        rain_ok(slot, max_rain_mm)
         and slot['temp'] <= float(max_temp_c)
         and slot['wind_kmh'] <= float(max_wind_kmh)
     )

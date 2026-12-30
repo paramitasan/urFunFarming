@@ -51,7 +51,7 @@ class PickupForecastTests(MarketplaceCase):
         self.assertEqual([x['time'][11:19] for x in data['results']], ['08:00:00', '17:00:00'])
         self.assertEqual((data['results'][0]['temp'], data['results'][0]['humidity']), (27, 70))
         # Depok maps to a fixed village code near the city centre
-        self.remote.assert_called_once_with(BMKG_URL, params={'adm4': CITY_ADM4['Depok']}, timeout=5)
+        self.remote.assert_called_once_with(f"{BMKG_URL}/{CITY_ADM4['Depok']}", timeout=5)
         self.client.get(self.url, {**self.criteria, 'max_rain': '3'}, HTTP_ACCEPT='application/json')
         self.assertEqual(self.remote.call_count, 1)
 
@@ -94,7 +94,7 @@ class PickupForecastTests(MarketplaceCase):
             forecast('Depok')
 
     def test_missing_readings_are_skipped(self):
-        self.use_payload(weather_payload(s0={'tp': None}))
+        self.use_payload(weather_payload(s0={'hu': None}))
         self.assertEqual(len(forecast('Depok')['slots']), 3)
 
     def test_pickup_filters_respect_offer_dates_times_and_current_time(self):
